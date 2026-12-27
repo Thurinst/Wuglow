@@ -173,6 +173,47 @@ struct SpeechGate {
     var hasActive: Bool { activeKey != nil }
 }
 
+// MARK: 英文发音口音（p2x：美式默认 / 英式可选）
+
+/// 英文发音口音：美式 en-US（默认）/ 英式 en-GB。
+/// 系统语音按 locale 精确过滤；DeepSeek TTS 接口无 locale 参数，
+/// 口音只对系统语音生效（设置页明示），英文单词强制走系统语音
+/// 保证发音确定性，长句走 DeepSeek 时靠音频缓存复用同一份。
+enum EnglishAccent: String, CaseIterable {
+    case american = "en-US"
+    case british = "en-GB"
+
+    var locale: String { rawValue }
+    var displayName: String {
+        self == .american ? "美式（en-US）" : "英式（en-GB）"
+    }
+    /// 存量/未知值一律回落美式（默认口音）
+    static func normalized(_ stored: String?) -> EnglishAccent {
+        EnglishAccent(rawValue: stored ?? "") ?? .american
+    }
+    /// 系统音色 language 是否属于本口音（en-US / en-GB 精确匹配，
+    /// en-AU 等其他地区不混入；下划线写法一并认）
+    func matches(voiceLanguage: String) -> Bool {
+        voiceLanguage.replacingOccurrences(of: "_", with: "-")
+            .lowercased() == locale.lowercased()
+    }
+}
+
+enum SpeechRouting {
+    /// 单个英文单词（字母/连字符/撇号，无空格）：发音须确定，
+    /// 强制系统语音按所选口音读，不走生成式 DeepSeek 漂移合成。
+    static func isSingleEnglishWord(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, t.count <= 40 else { return false }
+        return t.allSatisfy {
+            $0.isLetter && $0.isASCII || $0 == "-" || $0 == "'"
+        } && t.contains { $0.isLetter }
+    }
+    static func shouldUseSystemVoice(text: String, lang: String) -> Bool {
+        lang == "en" && isSingleEnglishWord(text)
+    }
+}
+
 // MARK: TTS 音频缓存键（p2v：同文本同音色发音一致）
 
 /// DeepSeek 是生成式 TTS：同一文本每次重新合成，发音/语调会漂移

@@ -445,12 +445,12 @@ private final class GradientDemoView: NSView {
         ]
         grad.startPoint = CGPoint(x: 0, y: 1)
         grad.endPoint = CGPoint(x: 1, y: 0)
-        grad.cornerRadius = 14
+        grad.cornerRadius = DesignSystem.cardRadius
         // p2o：渐变作 sublayer，不替换 root layer。旧写法 layer = grad
         // 后在 layout 里改 root layer frame，AppKit 在换父视图/切页时
         // 会重置 root layer 几何，渐变绘制位置与 view frame 脱节，
         // 看起来按钮/grid 压在演示区上。
-        layer?.cornerRadius = 14
+        layer?.cornerRadius = DesignSystem.cardRadius
         layer?.masksToBounds = true
         layer?.addSublayer(grad)
         translatesAutoresizingMaskIntoConstraints = false
@@ -469,10 +469,10 @@ private final class GradientDemoView: NSView {
         let dash = demoLabel("Dashboard Settings", size: 15, weight: .semibold)
         let sel = NSView()
         sel.wantsLayer = true
-        sel.layer?.borderWidth = 2
-        sel.layer?.borderColor = NSColor.white.cgColor
-        sel.layer?.cornerRadius = 8
-        sel.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.14).cgColor
+        sel.layer?.borderWidth = 1.25
+        sel.layer?.borderColor = NSColor.white.withAlphaComponent(0.65).cgColor
+        sel.layer?.cornerRadius = DesignSystem.rowRadius
+        sel.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.10).cgColor
         sel.translatesAutoresizingMaskIntoConstraints = false
         let line1 = demoLabel("Brake fluid level: LOW", size: 17, weight: .semibold)
         let line2 = demoLabel("Please service soon", size: 14)
@@ -707,7 +707,7 @@ final class FeaturePageView: NSView {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"]
             as? String ?? "未知"
         let ver = DesignSystem.mutedTextLabel(
-            "版本 \(v)（开发版 · 开发包 2.3.0-p2w）· Personal AI Translation Assistant",
+            "版本 \(v)（开发版 · 开发包 2.3.0-p2x）· Personal AI Translation Assistant",
             size: 13.5)
         ver.alignment = .center
         let desc = DesignSystem.mutedTextLabel(

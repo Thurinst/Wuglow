@@ -41,6 +41,27 @@ enum TeachUI {
 /// 记忆页按用户任务分四步：今日复习 → 点词条看详情 →
 /// 加入复习/确认译法 → 管理导出删除。高级统计收进折叠区。
 /// 全页内部滚动；长文本只在详情滚动区换行，表格截断，禁止撑窗。
+/// 记忆词条行（p2x）：底色与主题同色系（偶行 card / 奇行 card2），
+/// 选中 accent 浅底、按下更亮；不用系统交替色/表头（黄框色差）。
+private final class MemoryRowView: DesignSystem.PressableRowView {
+    var isOddRow = false
+    override var isEmphasized: Bool { get { false } set {} }
+    override func drawBackground(in dirtyRect: NSRect) {
+        if isPressed { drawPressedBackground(); return }
+        let color = isSelected
+            ? DesignSystem.accent.withAlphaComponent(0.22)
+            : (isOddRow ? DesignSystem.card2Background
+                        : DesignSystem.cardBackground)
+        color.setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 0, dy: 1),
+                     xRadius: DesignSystem.rowRadius,
+                     yRadius: DesignSystem.rowRadius).fill()
+    }
+    override func drawSelection(in dirtyRect: NSRect) {
+        drawBackground(in: dirtyRect)
+    }
+}
+
 final class MemoryPanelWindowController: NSWindowController,
     NSTableViewDataSource, NSTableViewDelegate {
     private let searchField = NSTextField()
@@ -48,7 +69,7 @@ final class MemoryPanelWindowController: NSWindowController,
     private let directionPopup = NSPopUpButton()
     private let statusPopup = NSPopUpButton()
     private let minFreqField = NSTextField()
-    private let tableView = NSTableView()
+    private let tableView = DesignSystem.PressableTableView()
     private let feedbackLabel = DesignSystem.wrappingLabel(
         "先看第一步今日复习；没有到期词时，在第二步点一个词条，再加入今日复习。",
         font: DesignSystem.hintFont, color: DesignSystem.secondaryText)
@@ -258,14 +279,79 @@ final class MemoryPanelWindowController: NSWindowController,
         DesignSystem.configureTable(tableView)
         tableView.dataSource = self
         tableView.delegate = self
-        tableView.usesAlternatingRowBackgroundColors = true
-        tableView.rowHeight = 24
+        // p2x 黄框修复：关系统交替色/系统表头/系统表底，
+        // 自绘表头 + 主题动态行色，整表装进圆角内框裁切。
+        tableView.usesAlternatingRowBackgroundColors = false
+        tableView.backgroundColor = .clear
+        tableView.gridStyleMask = []
+        tableView.intercellSpacing = NSSize(width: 0, height: 0)
+        tableView.headerView = nil
+        tableView.rowHeight = 28
         let tableScroll = NSScrollView()
         tableScroll.documentView = tableView
-        DesignSystem.configureScrollView(tableScroll, bottomInset: 24)
+        DesignSystem.configureScrollView(tableScroll, bottomInset: 0)
+        tableScroll.drawsBackground = false
+        tableScroll.backgroundColor = .clear
+        tableScroll.contentView.backgroundColor = .clear
+        tableScroll.borderType = .noBorder
         tableScroll.translatesAutoresizingMaskIntoConstraints = false
         tableScroll.heightAnchor.constraint(equalToConstant: 216).isActive = true
         tableScroll.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // 自绘表头行（与列同序，词条列伸缩、其余定宽近似列宽）
+        func headerLabel(_ text: String, width: CGFloat?) -> NSTextField {
+            let l = DesignSystem.truncatingLabel(
+                text, font: .systemFont(ofSize: 11.5, weight: .semibold),
+                color: DesignSystem.mutedText)
+            if let width {
+                l.widthAnchor.constraint(equalToConstant: width).isActive = true
+            }
+            return l
+        }
+        let headerRow = NSStackView(views: [
+            headerLabel("词条", width: nil),
+            headerLabel("查询", width: 72),
+            headerLabel("语言", width: 56),
+            headerLabel("出现天数", width: 72),
+            headerLabel("分类标签", width: 150),
+        ])
+        headerRow.orientation = .horizontal
+        headerRow.spacing = 0
+        headerRow.translatesAutoresizingMaskIntoConstraints = false
+        let headerDivider = DesignSystem.DynamicColorView()
+        headerDivider.dynamicBackground = DesignSystem.protoBorder
+        headerDivider.translatesAutoresizingMaskIntoConstraints = false
+        headerDivider.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        let tableInner = NSStackView(views: [headerRow, headerDivider,
+                                             tableScroll])
+        tableInner.orientation = .vertical
+        tableInner.alignment = .leading
+        tableInner.spacing = 6
+        tableInner.translatesAutoresizingMaskIntoConstraints = false
+        let tableCard = DesignSystem.DynamicColorView()
+        tableCard.wantsLayer = true
+        tableCard.dynamicBackground = DesignSystem.cardBackground
+        tableCard.dynamicBorder = DesignSystem.protoBorder
+        tableCard.layer?.borderWidth = DesignSystem.hairlineWidth
+        tableCard.layer?.cornerRadius = DesignSystem.innerRadius
+        tableCard.layer?.masksToBounds = true
+        tableCard.translatesAutoresizingMaskIntoConstraints = false
+        tableCard.addSubview(tableInner)
+        NSLayoutConstraint.activate([
+            tableInner.topAnchor.constraint(
+                equalTo: tableCard.topAnchor, constant: 10),
+            tableInner.leadingAnchor.constraint(
+                equalTo: tableCard.leadingAnchor, constant: 10),
+            tableInner.trailingAnchor.constraint(
+                equalTo: tableCard.trailingAnchor, constant: -10),
+            tableInner.bottomAnchor.constraint(
+                equalTo: tableCard.bottomAnchor, constant: -10),
+            headerRow.widthAnchor.constraint(
+                equalTo: tableInner.widthAnchor),
+            headerDivider.widthAnchor.constraint(
+                equalTo: tableInner.widthAnchor),
+            tableScroll.widthAnchor.constraint(
+                equalTo: tableInner.widthAnchor),
+        ])
 
         detailText.textContainerInset = NSSize(width: 10, height: 18)
         DesignSystem.configureScrollView(detailScroll, bottomInset: 28)
@@ -518,7 +604,7 @@ final class MemoryPanelWindowController: NSWindowController,
             stepTitle(0, "先想译法，再点「显示译法」，最后标记记得或不记得。"),
             reviewCard,
             stepTitle(1, "搜索或点一行词条，下方详情会显示原文、译法和朗读；再点「加入今日复习」。"),
-            searchRow, tableScroll, detailCard, // 列表先于详情，首屏可见
+            searchRow, tableCard, detailCard, // 列表先于详情，首屏可见
             candidateTitle, candidateCard, aiSuggestCard, exportRow,
             advButton, advanced, bottomSpacer,
         ])
@@ -584,7 +670,7 @@ final class MemoryPanelWindowController: NSWindowController,
         for view in stack.arrangedSubviews {
             view.setContentCompressionResistancePriority(.defaultHigh, for: .vertical)
         }
-        tableScroll.setContentCompressionResistancePriority(.required, for: .vertical)
+        tableCard.setContentCompressionResistancePriority(.required, for: .vertical)
         updateDetailButtons()
         rootView = container
     }
@@ -920,9 +1006,27 @@ final class MemoryPanelWindowController: NSWindowController,
         default: text = ""
         }
         let field = DesignSystem.truncatingLabel(
-            text, font: DesignSystem.secondaryButtonFont)
+            text, font: DesignSystem.secondaryButtonFont,
+            color: DesignSystem.protoText)
         field.toolTip = st.lemma
-        return field
+        let cell = NSView()
+        cell.translatesAutoresizingMaskIntoConstraints = false
+        cell.addSubview(field)
+        NSLayoutConstraint.activate([
+            field.leadingAnchor.constraint(
+                equalTo: cell.leadingAnchor, constant: 8),
+            field.trailingAnchor.constraint(
+                equalTo: cell.trailingAnchor, constant: -8),
+            field.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+        ])
+        return cell
+    }
+
+    func tableView(_ tableView: NSTableView,
+                   rowViewForRow row: Int) -> NSTableRowView? {
+        let view = MemoryRowView()
+        view.isOddRow = row % 2 == 1
+        return view
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {

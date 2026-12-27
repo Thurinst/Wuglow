@@ -209,6 +209,12 @@ final class TranslateSettings: @unchecked Sendable {
         get { d.string(forKey: "speechEngine") == "deepseek" ? "deepseek" : "system" }
         set { d.set(newValue == "deepseek" ? "deepseek" : "system", forKey: "speechEngine") }
     }
+    /// 英文发音口音（p2x）：美式 en-US 默认 / 英式 en-GB；
+    /// 只对系统语音生效，DeepSeek 无 locale 参数（设置页明示）。
+    var englishAccent: EnglishAccent {
+        get { EnglishAccent.normalized(d.string(forKey: "englishAccent")) }
+        set { d.set(newValue.rawValue, forKey: "englishAccent") }
+    }
     /// DeepSeek TTS 音色：stella=女声（默认）/ tide=男声，中英文共用同一音色。
     var deepSeekVoice: String {
         get { d.string(forKey: "deepSeekVoice") == "tide" ? "tide" : "stella" }

@@ -66,9 +66,9 @@ final class PopupWindow: NSPanel {
         // Demo .pop：--card 实色 + 1px --border + 圆角 14（非毛玻璃）
         let container = DesignSystem.DynamicColorView()
         container.wantsLayer = true
-        container.layer?.cornerRadius = 14
+        container.layer?.cornerRadius = DesignSystem.cardRadius
         container.layer?.masksToBounds = true
-        container.layer?.borderWidth = 1
+        container.layer?.borderWidth = DesignSystem.hairlineWidth
         container.dynamicBackground = DesignSystem.cardBackground
         container.dynamicBorder = DesignSystem.protoBorder
         container.autoresizingMask = [.width, .height]

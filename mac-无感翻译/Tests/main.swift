@@ -1513,5 +1513,28 @@ check(TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "en", text: 
       != TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "zh", text: "brake"),
       "tts cache key differs by language")
 
+// p2x 英文口音：默认美式、未知回落、locale 精确过滤
+check(EnglishAccent.normalized(nil) == .american, "accent default american")
+check(EnglishAccent.normalized("en-GB") == .british, "accent british stored")
+check(EnglishAccent.normalized("en-AU") == .american, "accent unknown falls back")
+check(EnglishAccent.american.matches(voiceLanguage: "en-US")
+      && !EnglishAccent.american.matches(voiceLanguage: "en-GB")
+      && !EnglishAccent.american.matches(voiceLanguage: "en-AU"),
+      "accent american filter exact")
+check(EnglishAccent.british.matches(voiceLanguage: "en_GB")
+      && !EnglishAccent.british.matches(voiceLanguage: "en-US"),
+      "accent british filter exact")
+// p2x 英文单词确定性路由：单词走系统语音，短语/中文不强制
+check(SpeechRouting.shouldUseSystemVoice(text: "brake", lang: "en"),
+      "english word routes to system voice")
+check(SpeechRouting.shouldUseSystemVoice(text: "well-known", lang: "en"),
+      "hyphenated word routes to system voice")
+check(!SpeechRouting.shouldUseSystemVoice(text: "brake fluid", lang: "en"),
+      "english phrase not forced to system voice")
+check(!SpeechRouting.shouldUseSystemVoice(text: "刹车", lang: "zh"),
+      "chinese not forced by english word rule")
+check(!SpeechRouting.isSingleEnglishWord("brake."),
+      "punctuated text not single word")
+
 print(failures == 0 ? "ALL PASS" : "\(failures) FAILURES")
 exit(failures == 0 ? 0 : 1)

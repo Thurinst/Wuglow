@@ -6,10 +6,11 @@ import AppKit
 /// 只陈述行为事实，不推断掌握程度；与记忆页职责分离。
 /// 下钻表行：底色与卡片同色系（偶行 --card / 奇行 --card2），
 /// 选中 accent 浅底；不用系统交替色（深色下刷出黑带与卡片不一致）。
-private final class DrilldownRowView: NSTableRowView {
+private final class DrilldownRowView: DesignSystem.PressableRowView {
     var isOddRow = false
     override var isEmphasized: Bool { get { false } set {} }
     override func drawBackground(in dirtyRect: NSRect) {
+        if isPressed { drawPressedBackground(); return }
         let color = isSelected
             ? DesignSystem.accent.withAlphaComponent(0.22)
             : (isOddRow ? DesignSystem.card2Background
@@ -32,7 +33,7 @@ final class StatisticsWindowController: NSWindowController,
     private let heardStack = NSStackView()
     private let drilldownTitleLabel = NSTextField(labelWithString: "")
     private let drilldownNoteLabel = NSTextField(labelWithString: "")
-    private let drilldownTable = NSTableView()
+    private let drilldownTable = DesignSystem.PressableTableView()
     private let emptyLabel = NSTextField(labelWithString: "")
     private var metricNumbers: [StatisticsDrilldown: NSTextField] = [:]
     private var metricCards: [StatisticsDrilldown: DesignSystem.DynamicColorView] = [:]
@@ -77,7 +78,7 @@ final class StatisticsWindowController: NSWindowController,
             label, font: .systemFont(ofSize: 13, weight: .semibold),
             color: DesignSystem.protoText)
         let noteL = DesignSystem.truncatingLabel(
-            note, font: .systemFont(ofSize: 12), color: .systemGreen)
+            note, font: .systemFont(ofSize: 12), color: DesignSystem.protoGreen)
         let viewL = DesignSystem.truncatingLabel(
             viewText, font: .systemFont(ofSize: 12.5),
             color: DesignSystem.accent)
@@ -85,8 +86,9 @@ final class StatisticsWindowController: NSWindowController,
                                         spacing: 4)
         let card = DesignSystem.card(stack) as! DesignSystem.DynamicColorView
         metricCards[kind] = card
-        let overlay = NSButton(title: "", target: self,
-                               action: #selector(metricTapped(_:)))
+        // p2x 整卡按下亮住、松开恢复（与 ProtoButton 同口径）
+        let overlay = DesignSystem.PressableCardButton(
+            title: "", target: self, action: #selector(metricTapped(_:)))
         overlay.identifier = NSUserInterfaceItemIdentifier(kind.rawValue)
         overlay.isBordered = false
         overlay.toolTip = viewText
@@ -175,6 +177,10 @@ final class StatisticsWindowController: NSWindowController,
         tableScroll.backgroundColor = .clear
         tableScroll.contentView.backgroundColor = .clear
         tableScroll.borderType = .noBorder
+        // p2x 内表圆角裁切，行底不探出卡内直角
+        tableScroll.wantsLayer = true
+        tableScroll.layer?.cornerRadius = DesignSystem.innerRadius
+        tableScroll.layer?.masksToBounds = true
         tableScroll.translatesAutoresizingMaskIntoConstraints = false
         // 内表不截滚轮：高度随行数（上限 12 行），页面滚动统一走外层
         // （p2q 标注：黄线以上滚轮滑不动）
@@ -356,8 +362,9 @@ final class StatisticsWindowController: NSWindowController,
         metricNumbers[.autoPlay]?.stringValue = "\(summary.autoPlayCount)"
         for (k, card) in metricCards {
             card.dynamicBorder = k == kind
-                ? DesignSystem.accent : DesignSystem.separator
-            card.layer?.borderWidth = k == kind ? 2 : 1
+                ? DesignSystem.accent : DesignSystem.protoBorder
+            card.layer?.borderWidth = k == kind
+                ? 1.5 : DesignSystem.hairlineWidth
             card.needsDisplay = true
         }
 

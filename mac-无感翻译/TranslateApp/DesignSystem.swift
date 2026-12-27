@@ -37,7 +37,17 @@ enum DesignSystem {
     /// 历史记录行高
     static let historyRowHeight: CGFloat = 52
     /// 输入区圆角（克制，不用大圆角卡片）
-    static let fieldRadius: CGFloat = 9
+    static let fieldRadius: CGFloat = 10
+    // p2x 圆角统一令牌：全 App 只用这五档，不再各处自定数值。
+    // 卡片 14 / 卡内内框（表格、详情、输入）10 / 按钮控件 9 /
+    // 小按钮与行选中 7~8 / 胶囊徽标按高一半。
+    static let cardRadius: CGFloat = 14
+    static let innerRadius: CGFloat = 10
+    static let controlRadius: CGFloat = 9
+    static let smallRadius: CGFloat = 7
+    static let rowRadius: CGFloat = 8
+    /// 描边统一细线宽（p2x：白色描边变细，配合 protoBorder alpha 降低）
+    static let hairlineWidth: CGFloat = 0.75
 
     // MARK: 字体（SF 系统字体，字号 + 字重一起定）
 
@@ -50,7 +60,7 @@ enum DesignSystem {
         box.dynamicBackground = readonly ? card2Background
             : (planned ? protoAmber : protoGreen).withAlphaComponent(0.16)
         if readonly || planned {
-            box.layer?.borderWidth = 1; box.dynamicBorder = protoBorder
+            box.layer?.borderWidth = hairlineWidth; box.dynamicBorder = protoBorder
         }
         let b = NSTextField(labelWithString: text)
         b.font = .systemFont(ofSize: 10.5, weight: .bold)
@@ -121,7 +131,7 @@ enum DesignSystem {
             path.fill()
             if !on {
                 protoBorder.withAlphaComponent(isEnabled ? 1 : 0.45).setStroke()
-                path.lineWidth = 1
+                path.lineWidth = hairlineWidth
                 path.stroke()
             }
             // 原型钮：20 圆，关 left 2、开 left 20（相对内框），
@@ -285,8 +295,8 @@ enum DesignSystem {
             let r = bounds.insetBy(dx: pressed ? 1.5 : 0.5,
                                    dy: pressed ? 1.5 : 0.5)
             let path = NSBezierPath(roundedRect: r,
-                                    xRadius: smallBtn ? 7 : 9,
-                                    yRadius: smallBtn ? 7 : 9)
+                                    xRadius: smallBtn ? smallRadius : controlRadius,
+                                    yRadius: smallBtn ? smallRadius : controlRadius)
             let alpha: CGFloat = isEnabled ? 1 : 0.45
             let base = primary ? accent : card2Background
             (pressed ? base.blended(withFraction: 0.25, of: accent) ?? base
@@ -294,7 +304,7 @@ enum DesignSystem {
             path.fill()
             if !primary {
                 protoBorder.withAlphaComponent(alpha).setStroke()
-                path.lineWidth = 1; path.stroke()
+                path.lineWidth = hairlineWidth; path.stroke()
             }
             let color = (primary ? NSColor.white
                          : danger ? protoRed : protoText).withAlphaComponent(alpha)
@@ -335,7 +345,7 @@ enum DesignSystem {
         // 同 badge：容器动态色+标签居中，修文字靠上与深浅色冻结
         let box = DynamicColorView(); box.wantsLayer = true
         box.layer?.cornerRadius = 12; box.layer?.masksToBounds = true
-        box.layer?.borderWidth = 1
+        box.layer?.borderWidth = hairlineWidth
         box.dynamicBackground = accentChip ? accent.withAlphaComponent(0.12) : card2Background
         box.dynamicBorder = accentChip ? accent : protoBorder
         let c = NSTextField(labelWithString: text)
@@ -488,12 +498,17 @@ enum DesignSystem {
     static var mutedText: NSColor { dynamic(light: (0.431,0.431,0.451), dark: (0.631,0.631,0.667)) } // --muted
     static var faintText: NSColor { dynamic(light: (0.682,0.682,0.698), dark: (0.431,0.431,0.471)) } // --faint
     static var protoText: NSColor { dynamic(light: (0.114,0.114,0.122), dark: (0.961,0.961,0.969)) } // --text
-    static var protoBorder: NSColor { // --border rgba 黑/白 .09
+    static var protoBorder: NSColor { // p2x 描边变细：白 .09→.055 / 黑 .09→.07
         NSColor(name: nil) { a in
             a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-                ? NSColor.white.withAlphaComponent(0.09)
-                : NSColor.black.withAlphaComponent(0.09)
+                ? NSColor.white.withAlphaComponent(0.055)
+                : NSColor.black.withAlphaComponent(0.07)
         }
+    }
+    /// 按下高亮底（p2x 卡片/行按下亮住、松开恢复）：accent 浅底，
+    /// 比 hover/选中更亮一档，深浅色同色相不跳色。
+    static var pressedBackground: NSColor {
+        accent.withAlphaComponent(0.28)
     }
     static var hoverBackground: NSColor { // --hover
         NSColor(name: nil) { a in
@@ -552,14 +567,8 @@ enum DesignSystem {
     /// 原型页头：24pt 标题 + 状态徽标（已实现绿 / 规划中橙），不伪装。
     static func pageHeader(_ title: String, badge: String) -> NSView {
         let t = pageTitle(title)
-        let b = NSTextField(labelWithString: "  \(badge)  ")
-        b.font = .systemFont(ofSize: 10.5, weight: .bold)
-        let planned = badge.contains("规划")
-        b.textColor = planned ? .systemOrange : .systemGreen
-        b.wantsLayer = true; b.layer?.cornerRadius = 10
-        b.layer?.masksToBounds = true
-        b.layer?.backgroundColor = (planned ? NSColor.systemOrange : NSColor.systemGreen).withAlphaComponent(0.16).cgColor
-        b.translatesAutoresizingMaskIntoConstraints = false
+        // p2x：徽标走统一 badge 组件（动态色），不再系统绿/橙 + cgColor 快照
+        let b = self.badge(badge, planned: badge.contains("规划"))
         let row = NSStackView(views: [t, b]); row.orientation = .horizontal
         row.alignment = .centerY; row.spacing = 9
         row.translatesAutoresizingMaskIntoConstraints = false
@@ -570,8 +579,10 @@ enum DesignSystem {
         let box = DynamicColorView(); box.wantsLayer = true
         box.dynamicBackground = cardBackground
         box.dynamicBorder = protoBorder
-        box.layer?.borderWidth = 1
-        box.layer?.cornerRadius = 14
+        box.layer?.borderWidth = hairlineWidth
+        box.layer?.cornerRadius = cardRadius
+        // p2x：卡片裁切内框，卡内直角内容不探出圆角外
+        box.layer?.masksToBounds = true
         box.translatesAutoresizingMaskIntoConstraints = false
         content.translatesAutoresizingMaskIntoConstraints = false
         box.addSubview(content)
@@ -672,17 +683,39 @@ enum DesignSystem {
             onAppearanceChange?()
         }
     }
-    /// 动态边框/底色滚动区（输入/译文框），同理随外观刷新。
+    /// 动态边框/底色滚动区（输入/译文框、卡内详情/表格内框），
+    /// 同理随外观刷新；p2x 起底色/描边走主题动态色，不用系统
+    /// textBackground/separator（黄框色差来源），内框统一圆角裁切。
     final class DynamicScrollView: NSScrollView {
+        var dynamicBackground: NSColor = DesignSystem.inputBackground {
+            didSet { needsDisplay = true }
+        }
+        var dynamicBorder: NSColor = DesignSystem.protoBorder {
+            didSet { needsDisplay = true }
+        }
         override var wantsUpdateLayer: Bool { true }
         override func updateLayer() {
-            layer?.backgroundColor = DesignSystem.fieldBackground.cgColor
-            layer?.borderColor = DesignSystem.separator.cgColor
+            layer?.backgroundColor = dynamicBackground.cgColor
+            layer?.borderColor = dynamicBorder.cgColor
         }
         override func viewDidChangeEffectiveAppearance() {
             super.viewDidChangeEffectiveAppearance()
             needsDisplay = true
         }
+    }
+
+    /// 卡内内框统一造型：innerRadius 圆角 + 细描边 + 裁切，
+    /// 底色 card2（比卡片深/浅一档），深浅色动态跟随主题。
+    static func styleInnerScrollView(_ scroll: DynamicScrollView,
+                                     background: NSColor? = nil) {
+        scroll.wantsLayer = true
+        scroll.borderType = .noBorder
+        scroll.drawsBackground = false
+        scroll.dynamicBackground = background ?? card2Background
+        scroll.dynamicBorder = protoBorder
+        scroll.layer?.borderWidth = hairlineWidth
+        scroll.layer?.cornerRadius = innerRadius
+        scroll.layer?.masksToBounds = true
     }
 
     /// 输入区容器：1pt 分隔线边框 + 8pt 圆角 + 文本底色。
@@ -692,8 +725,8 @@ enum DesignSystem {
         scrollView.wantsLayer = true
         // 底色/边框由 DynamicScrollView.updateLayer 按当前外观解析，
         // 这里不写 cgColor 快照，避免切浅色后冻结深色。
-        scrollView.layer?.borderWidth = 1
-        scrollView.layer?.cornerRadius = fieldRadius
+        scrollView.layer?.borderWidth = hairlineWidth
+        scrollView.layer?.cornerRadius = innerRadius
         scrollView.layer?.masksToBounds = true
     }
 
@@ -855,19 +888,75 @@ enum DesignSystem {
         text.isSelectable = true
         text.isRichText = false
         text.font = secondaryButtonFont
-        text.textColor = textColorForScrollingText
+        text.textColor = protoText
         text.drawsBackground = false
         configureWrappingTextView(text)
         text.textContainerInset = NSSize(width: 8, height: 8)
-        let scroll = NSScrollView()
+        // p2x：详情/复习/画像内框改圆角裁切 + 主题动态底/描边，
+        // 不再系统 lineBorder 直角框（记忆页黄框）。
+        let scroll = DynamicScrollView()
         scroll.documentView = text
         configureScrollView(scroll, bottomInset: 12)
-        scroll.borderType = .lineBorder
-        scroll.drawsBackground = false
+        styleInnerScrollView(scroll)
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.heightAnchor.constraint(equalToConstant: height).isActive = true
         scroll.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return (scroll, text)
     }
-    private static var textColorForScrollingText: NSColor { .labelColor }
+
+    // MARK: p2x 按下动效（卡片可点区 / 表格行）
+
+    /// 整卡可点覆盖层：按下整卡亮住（accent 浅底圆角），松开恢复，
+    /// 与 ProtoButton 同口径。覆盖在卡片最上层，本身透明不挡文字。
+    final class PressableCardButton: NSButton {
+        private(set) var isPressed = false {
+            didSet { needsDisplay = true }
+        }
+        override func mouseDown(with event: NSEvent) {
+            guard isEnabled else { super.mouseDown(with: event); return }
+            isPressed = true
+            displayIfNeeded()
+            super.mouseDown(with: event) // tracking 至松开并触发 action
+            isPressed = false
+        }
+        override func draw(_ dirtyRect: NSRect) {
+            guard isPressed || isHighlighted else { return }
+            pressedBackground.setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5),
+                         xRadius: cardRadius, yRadius: cardRadius).fill()
+        }
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance(); needsDisplay = true
+        }
+    }
+
+    /// 可按下高亮的表格行基类：pressed 时 accent 亮底圆角，
+    /// 子类 drawBackground 先判 isPressed 再画选中/交替底。
+    class PressableRowView: NSTableRowView {
+        var isPressed = false { didSet { needsDisplay = true } }
+        func drawPressedBackground() {
+            pressedBackground.setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 0, dy: 1),
+                         xRadius: rowRadius, yRadius: rowRadius).fill()
+        }
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance(); needsDisplay = true
+        }
+    }
+
+    /// 表格按下追踪：mouseDown 时点亮所在行、松开恢复；
+    /// 选择逻辑仍走 NSTableView 原生（super），不改变选中语义。
+    final class PressableTableView: NSTableView {
+        override func mouseDown(with event: NSEvent) {
+            let point = convert(event.locationInWindow, from: nil)
+            let row = self.row(at: point)
+            let rowView = row >= 0
+                ? self.rowView(atRow: row, makeIfNecessary: false)
+                    as? PressableRowView : nil
+            rowView?.isPressed = true
+            rowView?.displayIfNeeded()
+            super.mouseDown(with: event)
+            rowView?.isPressed = false
+        }
+    }
 }

@@ -52,6 +52,7 @@ private final class NavButton: NSButton {
     private let badgeLabel = PassthroughLabel(labelWithString: "")
     private var isSelectedPage = false
     private var isHovered = false
+    private var isPressed = false
     private var isCollapsed = false
     private var badgeCount = 0
     private var expandedConstraints: [NSLayoutConstraint] = []
@@ -67,7 +68,7 @@ private final class NavButton: NSButton {
         toolTip = page.title
         isBordered = false
         wantsLayer = true
-        layer?.cornerRadius = 8
+        layer?.cornerRadius = DesignSystem.rowRadius
         layer?.masksToBounds = true
         translatesAutoresizingMaskIntoConstraints = false
         heightAnchor.constraint(equalToConstant: 36).isActive = true
@@ -90,7 +91,7 @@ private final class NavButton: NSButton {
         badgeLabel.wantsLayer = true
         badgeLabel.layer?.cornerRadius = 9
         badgeLabel.layer?.masksToBounds = true
-        badgeLabel.layer?.backgroundColor = NSColor.systemRed.cgColor
+        badgeLabel.layer?.backgroundColor = DesignSystem.protoRed.cgColor
         badgeLabel.isHidden = true
         badgeLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(iconView)
@@ -145,6 +146,16 @@ private final class NavButton: NSButton {
         applyColors()
     }
 
+    // p2x 导航行按下亮住、松开恢复（与按钮/卡片同口径）
+    override func mouseDown(with event: NSEvent) {
+        isPressed = true
+        applyColors()
+        displayIfNeeded()
+        super.mouseDown(with: event)
+        isPressed = false
+        applyColors()
+    }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyColors()
@@ -173,18 +184,20 @@ private final class NavButton: NSButton {
         // 选中行角标改半透明白（原型 button.on .cnt）
         badgeLabel.layer?.backgroundColor = (isSelectedPage
             ? NSColor.white.withAlphaComponent(0.3)
-            : NSColor.systemRed).cgColor
+            : DesignSystem.protoRed).cgColor
     }
 
     private func applyColors() {
-        if isSelectedPage {
+        if isPressed {
+            layer?.backgroundColor = DesignSystem.pressedBackground.cgColor
+        } else if isSelectedPage {
             layer?.backgroundColor = DesignSystem.accent.cgColor
         } else if isHovered {
             layer?.backgroundColor = DesignSystem.hoverBackground.cgColor
         } else {
             layer?.backgroundColor = NSColor.clear.cgColor
         }
-        let color: NSColor = isSelectedPage ? .white : DesignSystem.protoText
+        let color: NSColor = (isSelectedPage && !isPressed) ? .white : DesignSystem.protoText
         iconView.contentTintColor = color
         titleLabel.textColor = color
         titleLabel.font = .systemFont(
@@ -194,7 +207,7 @@ private final class NavButton: NSButton {
 }
 
 /// 原型 .hist-item：hover / 选中同为 hover 底、圆角 8（不刷 accent）
-private final class HistoryRowView: NSTableRowView {
+private final class HistoryRowView: DesignSystem.PressableRowView {
     private var isHovered = false
 
     override func updateTrackingAreas() {
@@ -217,10 +230,12 @@ private final class HistoryRowView: NSTableRowView {
     }
 
     override func drawBackground(in dirtyRect: NSRect) {
+        if isPressed { drawPressedBackground(); return }
         guard isSelected || isHovered else { return }
         DesignSystem.hoverBackground.setFill()
         NSBezierPath(roundedRect: bounds.insetBy(dx: 0, dy: 1),
-                     xRadius: 8, yRadius: 8).fill()
+                     xRadius: DesignSystem.rowRadius,
+                     yRadius: DesignSystem.rowRadius).fill()
     }
 }
 final class MainWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate, NSControlTextEditingDelegate, NSSearchFieldDelegate, NSTextViewDelegate {
@@ -241,7 +256,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     private let memHintLabel = NSTextField(labelWithString: "")
     private let whyPanel = DesignSystem.DynamicColorView()
     private let whyLabel = NSTextField(labelWithString: "")
-    private let historyTable = NSTableView()
+    private let historyTable = DesignSystem.PressableTableView()
     private let searchField = NSSearchField()
     private let historyCountLabel = NSTextField(labelWithString: "")
     private let inputPlaceholderLabel = PlaceholderLabel(string: "输入要翻译的文字…")
@@ -523,8 +538,8 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         inputPlaceholderLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         inputPlaceholderLabel.heightAnchor.constraint(equalToConstant: 32).isActive = true
 
-        let fieldDivider = NSBox()
-        fieldDivider.boxType = .separator
+        let fieldDivider = DesignSystem.DynamicColorView()
+        fieldDivider.dynamicBackground = DesignSystem.protoBorder
         fieldDivider.translatesAutoresizingMaskIntoConstraints = false
 
         styleProtoTextView(outputView)
@@ -568,9 +583,9 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         // mem-hint 蓝框：真实记忆命中才显示，无命中不编造
         memHintView.wantsLayer = true
         memHintView.dynamicBackground = DesignSystem.accent.withAlphaComponent(0.1)
-        memHintView.dynamicBorder = DesignSystem.accent.withAlphaComponent(0.3)
-        memHintView.layer?.borderWidth = 1
-        memHintView.layer?.cornerRadius = 9
+        memHintView.dynamicBorder = DesignSystem.accent.withAlphaComponent(0.22)
+        memHintView.layer?.borderWidth = DesignSystem.hairlineWidth
+        memHintView.layer?.cornerRadius = DesignSystem.innerRadius
         memHintView.layer?.masksToBounds = true
         memHintView.translatesAutoresizingMaskIntoConstraints = false
         memHintView.isHidden = true
@@ -625,8 +640,8 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         whyPanel.wantsLayer = true
         whyPanel.dynamicBackground = DesignSystem.card2Background
         whyPanel.dynamicBorder = DesignSystem.protoBorder
-        whyPanel.layer?.borderWidth = 1
-        whyPanel.layer?.cornerRadius = 9
+        whyPanel.layer?.borderWidth = DesignSystem.hairlineWidth
+        whyPanel.layer?.cornerRadius = DesignSystem.innerRadius
         whyPanel.layer?.masksToBounds = true
         whyPanel.translatesAutoresizingMaskIntoConstraints = false
         whyPanel.isHidden = true
@@ -738,6 +753,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
             inputScroll.widthAnchor.constraint(equalTo: paneStack.widthAnchor),
             outputScroll.widthAnchor.constraint(equalTo: paneStack.widthAnchor),
             fieldDivider.widthAnchor.constraint(equalTo: paneStack.widthAnchor),
+            fieldDivider.heightAnchor.constraint(equalToConstant: 1),
             chipsStack.widthAnchor.constraint(lessThanOrEqualTo: paneStack.widthAnchor),
             memHintView.widthAnchor.constraint(equalTo: paneStack.widthAnchor),
             whyPanel.widthAnchor.constraint(equalTo: paneStack.widthAnchor),
@@ -759,12 +775,12 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         card.wantsLayer = true
         card.dynamicBackground = DesignSystem.cardBackground
         card.dynamicBorder = DesignSystem.protoBorder
-        card.layer?.borderWidth = 1
-        card.layer?.cornerRadius = 14
+        card.layer?.borderWidth = DesignSystem.hairlineWidth
+        card.layer?.cornerRadius = DesignSystem.cardRadius
         card.layer?.masksToBounds = true
         card.translatesAutoresizingMaskIntoConstraints = false
-        let divider = NSBox()
-        divider.boxType = .separator
+        let divider = DesignSystem.DynamicColorView()
+        divider.dynamicBackground = DesignSystem.protoBorder
         divider.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(sidebarView)
         card.addSubview(divider)
@@ -1040,8 +1056,8 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
                 equalTo: navStack.widthAnchor).isActive = true
         }
 
-        let navDivider = NSBox()
-        navDivider.boxType = .separator
+        let navDivider = DesignSystem.DynamicColorView()
+        navDivider.dynamicBackground = DesignSystem.protoBorder
         navDivider.translatesAutoresizingMaskIntoConstraints = false
         pageContainer.translatesAutoresizingMaskIntoConstraints = false
 

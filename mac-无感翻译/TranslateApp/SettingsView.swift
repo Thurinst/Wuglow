@@ -76,6 +76,9 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     // 朗读音色：中英文分开选，第一项「系统默认」（identifier=nil），其余与 popup 顺序一一对应
     private let chineseVoicePopup = NSPopUpButton()
     private let englishVoicePopup = NSPopUpButton()
+    // p2x 英文发音口音：美式 en-US（默认）/ 英式 en-GB
+    private let englishAccentPopup = NSPopUpButton()
+    private var appliedAccent: EnglishAccent = .american
     private var chineseVoiceIDs: [String?] = [nil]
     private var englishVoiceIDs: [String?] = [nil]
     // 朗读引擎：系统语音 / DeepSeek 官方 TTS（stella 女声 / tide 男声）
@@ -135,9 +138,10 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private func sectionHeader(_ title: String) -> NSView {
         let label = DesignSystem.truncatingLabel(
             title, font: .systemFont(ofSize: 13, weight: .semibold))
-        let divider = NSBox()
-        divider.boxType = .separator
+        let divider = DesignSystem.DynamicColorView()
+        divider.dynamicBackground = DesignSystem.protoBorder
         divider.translatesAutoresizingMaskIntoConstraints = false
+        divider.heightAnchor.constraint(equalToConstant: 1).isActive = true
         let stack = NSStackView(views: [label, divider])
         stack.orientation = .vertical
         stack.spacing = 4
@@ -262,6 +266,27 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             DesignSystem.cardStack(head: headRow, views: views))
     }
 
+    /// 英文音色下拉按口音精确过滤（美式只列 en-US、英式只列 en-GB）；
+    /// 切口音后原音色不属于新口音则回落「系统默认（该口音）」。
+    private func refillEnglishVoicePopup(accent: EnglishAccent,
+                                         selecting preferred: String?) {
+        englishVoicePopup.removeAllItems()
+        englishVoicePopup.addItem(
+            withTitle: "系统默认（\(accent.displayName)）")
+        var ids: [String?] = [nil]
+        for voice in SpeechService.availableEnglishVoices(accent: accent) {
+            englishVoicePopup.addItem(
+                withTitle: SpeechService.voiceDisplayName(voice))
+            ids.append(voice.identifier)
+        }
+        englishVoiceIDs = ids
+        englishVoicePopup.target = self
+        englishVoicePopup.action = #selector(saveAll)
+        DesignSystem.flexibleWidth(englishVoicePopup, preferred: 300)
+        englishVoicePopup.selectItem(
+            at: ids.firstIndex(of: preferred) ?? 0)
+    }
+
     private func buildUI() {
         guard let content = window?.contentView else { return }
 
@@ -294,7 +319,14 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             return ids
         }
         chineseVoiceIDs = fillVoicePopup(chineseVoicePopup, prefix: "zh")
-        englishVoiceIDs = fillVoicePopup(englishVoicePopup, prefix: "en")
+        englishAccentPopup.addItems(
+            withTitles: EnglishAccent.allCases.map(\.displayName))
+        englishAccentPopup.target = self
+        englishAccentPopup.action = #selector(saveAll)
+        DesignSystem.flexibleWidth(englishAccentPopup, preferred: 220)
+        appliedAccent = TranslateSettings.shared.englishAccent
+        refillEnglishVoicePopup(accent: appliedAccent,
+                                selecting: TranslateSettings.shared.englishVoiceID)
         let chinesePreviewBtn = NSButton(
             title: "试听", target: self, action: #selector(previewChineseVoice))
         chinesePreviewBtn.bezelStyle = .rounded
@@ -336,7 +368,10 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         deepSeekVoiceRow = setRow(
             "DeepSeek 音色",
             "已添加 DeepSeek Key 后才出现：stella 女声 / tide 男声，"
-            + "中英文通用，联网收费",
+            + "中英文通用，联网收费。DeepSeek 接口没有美式/英式"
+            + "（locale）参数，下方口音设置对它不生效；英文单词"
+            + "为保证发音确定，始终用系统语音按所选口音朗读，"
+            + "长句用 DeepSeek 时复用缓存音频、每次同一份。",
             controlGroup([deepSeekVoicePopup, deepSeekPreviewBtn]))
         deepSeekHintLabel = hint(
             "DeepSeek 语音为官方 TTS（stella 女声 / tide 男声，中英文共用），"
@@ -485,9 +520,15 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             ]),
             settingsCard("朗读", [
                 speechEngineRow!,
+                setRow("英文发音",
+                       "默认美式（en-US），可改英式（en-GB）。口音对系统"
+                       + "语音生效：英文音色列表只显示该口音的音色，"
+                       + "英文单词始终按此口音用系统语音朗读；"
+                       + "DeepSeek 无 locale 参数、不受此设置影响。",
+                       controlGroup([englishAccentPopup])),
                 setRow("系统音色（中文 / 英文）",
-                       "中英文分开选，可试听；更多音色在 系统设置 → "
-                       + "辅助功能 → 朗读内容 下载",
+                       "中英文分开选，可试听；英文只列所选口音音色。"
+                       + "更多音色在 系统设置 → 辅助功能 → 朗读内容 下载",
                        controlGroup([chineseVoicePopup, chinesePreviewBtn,
                                      englishVoicePopup, englishPreviewBtn])),
                 deepSeekVoiceRow!,
@@ -713,7 +754,15 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         clipboardCheck.state = (UserDefaults.standard.object(forKey: "clipboardFallback") as? Bool ?? true) ? .on : .off
         // 所选音色已卸载时下拉回落「系统默认」显示（偏好值保留，朗读时自动回退）
         chineseVoicePopup.selectItem(at: chineseVoiceIDs.firstIndex(of: s.chineseVoiceID) ?? 0)
-        englishVoicePopup.selectItem(at: englishVoiceIDs.firstIndex(of: s.englishVoiceID) ?? 0)
+        englishAccentPopup.selectItem(
+            at: EnglishAccent.allCases.firstIndex(of: s.englishAccent) ?? 0)
+        if appliedAccent != s.englishAccent {
+            appliedAccent = s.englishAccent
+            refillEnglishVoicePopup(accent: s.englishAccent,
+                                    selecting: s.englishVoiceID)
+        } else {
+            englishVoicePopup.selectItem(at: englishVoiceIDs.firstIndex(of: s.englishVoiceID) ?? 0)
+        }
         speechEnginePopup.selectItem(at: s.speechEngine == "deepseek" ? 1 : 0)
         deepSeekVoicePopup.selectItem(at: s.deepSeekVoice == "tide" ? 1 : 0)
         googleCheck.state = s.isEngineEnabled(.googleFree) ? .on : .off
@@ -761,7 +810,9 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         let useDeepSeek = hasDeepSeek
             && speechEnginePopup.indexOfSelectedItem == 1
         chineseVoicePopup.isEnabled = !useDeepSeek
-        englishVoicePopup.isEnabled = !useDeepSeek
+        // 英文单词走系统语音，DeepSeek 引擎下口音/英文音色仍生效
+        englishVoicePopup.isEnabled = true
+        englishAccentPopup.isEnabled = true
         deepSeekVoicePopup.isEnabled = useDeepSeek
         deepSeekKeyField.isEnabled = true
     }
@@ -786,7 +837,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     @objc private func previewEnglishVoice() {
         saveAll()
         SpeechService.shared.previewVoice(identifier: TranslateSettings.shared.englishVoiceID,
-                                          language: "en-US")
+                                          language: TranslateSettings.shared.englishAccent.locale)
     }
 
     @objc private func previewDeepSeekVoice() {
@@ -835,6 +886,17 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         s.recordSelectionHistory = recordHistoryCheck.state == .on
         s.clipboardWatch = clipboardWatchCheck.state == .on
         s.autoSpeak = autoSpeakCheck.state == .on
+        let accentIdx = englishAccentPopup.indexOfSelectedItem
+        if EnglishAccent.allCases.indices.contains(accentIdx) {
+            s.englishAccent = EnglishAccent.allCases[accentIdx]
+        }
+        if appliedAccent != s.englishAccent {
+            // 切口音：先按新口音重填英文音色（原音色不匹配回落系统默认），
+            // 再读选中值，避免把旧口音音色存回去
+            appliedAccent = s.englishAccent
+            refillEnglishVoicePopup(accent: s.englishAccent,
+                                    selecting: s.englishVoiceID)
+        }
         let zhIdx = chineseVoicePopup.indexOfSelectedItem
         if chineseVoiceIDs.indices.contains(zhIdx) { s.chineseVoiceID = chineseVoiceIDs[zhIdx] }
         let enIdx = englishVoicePopup.indexOfSelectedItem
