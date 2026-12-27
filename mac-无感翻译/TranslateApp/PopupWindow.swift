@@ -1,9 +1,11 @@
 import AppKit
 import AVFoundation
 
-/// 悬浮翻译窗：沉浸式翻译风格，内容优先、少 chrome
-/// - 无边框 NSPanel，窗口本身全透明；圆角由容器 NSView 的 layer 裁剪（修掉矩形四角的白角/黑角）
-/// - 顶部只有左上角一颗红色关闭圆钮；原文小灰字在上、译文大字在下；底部一排 36pt 圆形按钮
+/// 真实划词弹窗（方案 B 第一批，2026-12-27）：按已确认 Demo `.pop` 重建默认态骨架。
+/// Demo: wuglow-identity-memory-soul-prototype.html MD5 33ad1c9ab283e0128df8db5a0eff3355
+/// 340 宽（窄屏 max-width 收缩）、padding 16×18、圆角 14、--card 实色+1px --border、
+/// 关闭钮绝对定位右上 10/12 22 圆、原文 19 粗、译文 14.5/1.6、操作行 .btn.small。
+/// 解释/追问/置顶/纠正/对照逻辑保留，入口与展开态待机主确认，本批不进默认态。
 final class PopupWindow: NSPanel {
     private let originalLabel = NSTextField(labelWithString: "")
     private let resultLabel = NSTextField(labelWithString: "")
@@ -19,6 +21,10 @@ final class PopupWindow: NSPanel {
     /// 多引擎对照区：主结果之外的其他引擎译文，纵向排列
     private let alternatesStack = NSStackView()
     private var pinButton: NSButton!
+    private var copyButton: NSButton!
+    private var favoriteButton: NSButton!
+    /// Demo 弹窗宽：所有尺寸入口共用，禁止 show/resize 再改回 380
+    static let demoWidth: CGFloat = 340
     /// 主纵向容器（存下来，后面按实际内容量它的高度来调窗口）
     private let contentStack = NSStackView()
     private let bodyStack = NSStackView()
@@ -57,33 +63,17 @@ final class PopupWindow: NSPanel {
         titleVisibility = .hidden
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
-        // 圆角容器：窗口矩形四角由它裁掉，毛玻璃只在圆角内显示
-        // 只靠毛玻璃自己的 cornerRadius 不够：毛玻璃的背景由窗口服务合成，会无视 layer 圆角，
-        // 矩形四角就漏出白/黑色；改成容器 NSView 的 layer 裁剪，合成时整个效果被裁进圆角矩形
-        let container = NSView()
+        // Demo .pop：--card 实色 + 1px --border + 圆角 14（非毛玻璃）
+        let container = DesignSystem.DynamicColorView()
         container.wantsLayer = true
         container.layer?.cornerRadius = 14
         container.layer?.masksToBounds = true
-        container.layer?.backgroundColor = NSColor.clear.cgColor
+        container.layer?.borderWidth = 1
+        container.dynamicBackground = DesignSystem.cardBackground
+        container.dynamicBorder = DesignSystem.protoBorder
         container.autoresizingMask = [.width, .height]
         contentView = container
-
-        // 毛玻璃底，铺满容器，同样圆角裁剪
-        let effect = NSVisualEffectView()
-        effect.material = .hudWindow
-        effect.blendingMode = .behindWindow
-        effect.state = .active
-        effect.wantsLayer = true
-        effect.layer?.cornerRadius = 14
-        effect.layer?.masksToBounds = true
-        effect.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(effect)
-        NSLayoutConstraint.activate([
-            effect.topAnchor.constraint(equalTo: container.topAnchor),
-            effect.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            effect.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            effect.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-        ])
+        let effect = container
 
         func makeLabel(_ label: NSTextField, font: NSFont, color: NSColor) {
             label.font = font
@@ -91,8 +81,8 @@ final class PopupWindow: NSPanel {
             label.lineBreakMode = .byWordWrapping
             label.usesSingleLineMode = false
             label.cell?.wraps = true
-            // 告诉 Auto Layout 这行最多 348pt 宽（窗口 380 － 左右各 16 边距），否则它按单行不换行量高度，译文就横着冲出屏幕
-            label.preferredMaxLayoutWidth = 304
+            // Demo 内容宽 = 340 - 左右 padding 18×2
+            label.preferredMaxLayoutWidth = Self.demoWidth - 36
             label.maximumNumberOfLines = 0
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             label.isSelectable = true
@@ -101,8 +91,8 @@ final class PopupWindow: NSPanel {
             label.isBordered = false
             label.translatesAutoresizingMaskIntoConstraints = false
         }
-        makeLabel(originalLabel, font: .systemFont(ofSize: 19, weight: .bold), color: .labelColor)
-        makeLabel(resultLabel, font: .systemFont(ofSize: 14.5), color: .labelColor)
+        makeLabel(originalLabel, font: .systemFont(ofSize: 19, weight: .bold), color: DesignSystem.protoText)
+        makeLabel(resultLabel, font: .systemFont(ofSize: 14.5), color: DesignSystem.protoText)
         // 底部小灰字：单行，超长截断，不挤占按钮
         statusLabel.font = .systemFont(ofSize: 11)
         statusLabel.textColor = .tertiaryLabelColor
@@ -115,49 +105,27 @@ final class PopupWindow: NSPanel {
         statusLabel.isBordered = false
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        // 顶部：翻译标题 + 解释开关 + 拖动把手 + 置顶 + 关闭（顶栏可拖动）
-        let titleLabel = NSTextField(labelWithString: "翻译")
-        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        // 扩展功能按钮仅保留逻辑引用，入口设计待确认，不进默认态布局
         explainButton = textButton(title: "解释", action: #selector(toggleExplanation))
-        explainButton.toolTip = "翻译+解释同时呈现（需配置 AI 引擎）"
-        let dragHandle = NSTextField(labelWithString: "⠿")
-        dragHandle.font = .systemFont(ofSize: 14)
-        dragHandle.textColor = .tertiaryLabelColor
-        dragHandle.toolTip = "拖动弹窗"
-        dragHandle.translatesAutoresizingMaskIntoConstraints = false
         pinButton = textButton(title: "📌 置顶", action: #selector(togglePin))
-        pinButton.toolTip = "置顶（点别处不消失，Esc 仍可关闭）"
-        let closeButton = trafficCloseButton()
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.translatesAutoresizingMaskIntoConstraints = false
         spinner.isDisplayedWhenStopped = false
-        let topSpacer = NSView()
-        topSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        topSpacer.translatesAutoresizingMaskIntoConstraints = false
-        let topRow = NSStackView(views: [titleLabel, explainButton, topSpacer, spinner, dragHandle, pinButton, closeButton])
-        topRow.spacing = 8
-        topRow.orientation = .horizontal
-        topRow.alignment = .centerY
-        topRow.translatesAutoresizingMaskIntoConstraints = false
 
-        // 底部操作：36pt 圆形按钮 + 底部小字（引擎名/已复制）+ Esc 关闭
-        let speakOrigButton = textButton(title: "🔊 原文", action: #selector(speakOriginal))
-        let speakButton = textButton(title: "🔊 译文", action: #selector(speakTranslation))
-        let copyButton = textButton(title: "⧉ 复制", action: #selector(copyTranslation))
-        let teachButton = textButton(title: "纠正", action: #selector(teachCorrection))
-        let hintLabel = NSTextField(labelWithString: "Esc 关闭")
-        hintLabel.font = .systemFont(ofSize: 11)
-        hintLabel.textColor = .tertiaryLabelColor
-        hintLabel.translatesAutoresizingMaskIntoConstraints = false
+        // Demo 操作行：🔊 原文 / 🔊 译文 / ⧉ 复制 / ☆（.btn.small，gap 8）
+        let speakOrigButton = DesignSystem.protoButton("🔊 原文", small: true, target: self, action: #selector(speakOriginal))
+        let speakButton = DesignSystem.protoButton("🔊 译文", small: true, target: self, action: #selector(speakTranslation))
+        copyButton = DesignSystem.protoButton("⧉ 复制", small: true, target: self, action: #selector(copyTranslation))
+        favoriteButton = DesignSystem.protoButton("☆", small: true, target: self, action: #selector(toggleFavorite))
+        favoriteButton.toolTip = "收藏"
         let actionSpacer = NSView()
         actionSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         actionSpacer.translatesAutoresizingMaskIntoConstraints = false
-        let actions = NSStackView(views: [speakOrigButton, speakButton, copyButton, teachButton, actionSpacer, statusLabel, hintLabel])
+        let actions = NSStackView(views: [speakOrigButton, speakButton, copyButton, favoriteButton, actionSpacer, spinner])
         actions.orientation = .horizontal
         actions.alignment = .centerY
-        actions.spacing = 6
+        actions.spacing = 8
         actions.translatesAutoresizingMaskIntoConstraints = false
 
         alternatesStack.orientation = .vertical
@@ -177,10 +145,9 @@ final class PopupWindow: NSPanel {
         explanationTitle.translatesAutoresizingMaskIntoConstraints = false
         explanationTitle.isHidden = true
         explanationLabel.isHidden = true
-        [originalLabel, resultLabel, explanationTitle, explanationLabel, alternatesStack].forEach {
-            bodyStack.addArrangedSubview($0)
-        }
-        bodyStack.setCustomSpacing(10, after: resultLabel)
+        // 默认态只有原文+译文；音标/语境无可靠数据源不编造（缺失排版见设计稿）
+        [originalLabel, resultLabel].forEach { bodyStack.addArrangedSubview($0) }
+        bodyStack.spacing = 8
         let bodyDoc = DesignSystem.FlippedDocumentView()
         bodyDoc.translatesAutoresizingMaskIntoConstraints = false
         bodyDoc.addSubview(bodyStack)
@@ -197,10 +164,8 @@ final class PopupWindow: NSPanel {
             bodyStack.leadingAnchor.constraint(equalTo: bodyDoc.leadingAnchor),
             bodyStack.trailingAnchor.constraint(equalTo: bodyDoc.trailingAnchor),
             bodyStack.bottomAnchor.constraint(equalTo: bodyDoc.bottomAnchor),
-            originalLabel.widthAnchor.constraint(equalTo: bodyStack.widthAnchor),
+            originalLabel.widthAnchor.constraint(equalTo: bodyStack.widthAnchor, constant: -34), // 右上关闭钮占位
             resultLabel.widthAnchor.constraint(equalTo: bodyStack.widthAnchor),
-            alternatesStack.widthAnchor.constraint(equalTo: bodyStack.widthAnchor),
-            explanationLabel.widthAnchor.constraint(equalTo: bodyStack.widthAnchor),
         ])
 
         contentStack.orientation = .vertical
@@ -221,19 +186,23 @@ final class PopupWindow: NSPanel {
         followUpRow.addArrangedSubview(followUpField)
         followUpRow.addArrangedSubview(sendButton)
         followUpRow.translatesAutoresizingMaskIntoConstraints = false
-        [topRow, bodyScroll, actions, followUpRow].forEach { contentStack.addArrangedSubview($0) }
-        contentStack.setCustomSpacing(4, after: topRow)
-        contentStack.setCustomSpacing(10, after: bodyScroll)
+        [bodyScroll, actions].forEach { contentStack.addArrangedSubview($0) }
+        contentStack.setCustomSpacing(8, after: bodyScroll)
         effect.addSubview(contentStack)
         NSLayoutConstraint.activate([
             contentStack.topAnchor.constraint(equalTo: effect.topAnchor, constant: 16),
             contentStack.leadingAnchor.constraint(equalTo: effect.leadingAnchor, constant: 18),
             contentStack.trailingAnchor.constraint(equalTo: effect.trailingAnchor, constant: -18),
             contentStack.bottomAnchor.constraint(equalTo: effect.bottomAnchor, constant: -16),
-            topRow.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
             bodyScroll.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
             actions.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
-            followUpRow.widthAnchor.constraint(equalTo: contentStack.widthAnchor),
+        ])
+        // Demo .pop .x：绝对定位右上 top10/right12，22 圆 card2 底
+        let closeButton = trafficCloseButton()
+        container.addSubview(closeButton)
+        NSLayoutConstraint.activate([
+            closeButton.topAnchor.constraint(equalTo: container.topAnchor, constant: 10),
+            closeButton.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12),
         ])
         escMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self = self, self.isVisible, event.keyCode == 53 else { return }
@@ -259,7 +228,7 @@ final class PopupWindow: NSPanel {
         }
     }
 
-    /// 左上角红色关闭圆钮（16pt，像 Mac 红绿灯里的红灯）
+    /// Demo 关闭钮：22 圆、card2 底、muted ✕
     private func trafficCloseButton() -> NSButton {
         let raw = NSImage(systemSymbolName: "xmark", accessibilityDescription: "关闭") ?? NSImage()
         let img = raw.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 9, weight: .bold)) ?? raw
@@ -267,9 +236,9 @@ final class PopupWindow: NSPanel {
         b.isBordered = false
         b.toolTip = "关闭（Esc）"
         b.wantsLayer = true
-        b.layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor
+        b.layer?.backgroundColor = DesignSystem.card2Background.cgColor
         b.layer?.cornerRadius = 11
-        b.contentTintColor = .secondaryLabelColor
+        b.contentTintColor = DesignSystem.mutedText
         b.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             b.widthAnchor.constraint(equalToConstant: 22),
@@ -310,28 +279,15 @@ final class PopupWindow: NSPanel {
     }
 
     private func refreshExplanationVisibility() {
-        let on = TranslateSettings.shared.popupShowExplanation
-        explainButton.contentTintColor = on ? .controlAccentColor : nil
-        let ai = TranslateSettings.shared.hasAPIKeyConfigured
-        if on && !ai {
-            explanationTitle.isHidden = false
-            explanationLabel.isHidden = false
-            explanationLabel.stringValue = "配置 AI 引擎（填 AI API Key）后可看解释；Google/DeepL 机翻不生成解释。"
-        } else {
-            let show = PopupLogic.showsExplanation(
-                showExplanation: on, apiKey: TranslateSettings.shared.hasAPIKeyConfigured ? "configured" : "")
-                && !currentExplanation.isEmpty
-            explanationTitle.isHidden = !show
-            explanationLabel.isHidden = !show
-            if show { explanationLabel.stringValue = currentExplanation }
-        }
-        followUpRow.isHidden = !PopupLogic.showsFollowUp(
-            apiKey: TranslateSettings.shared.hasAPIKeyConfigured ? "configured" : "")
-        resizeToContent()
+        // 第一批：解释/追问入口与展开态待机主确认，默认态不展开（逻辑保留）
+        explanationTitle.isHidden = true
+        explanationLabel.isHidden = true
+        followUpRow.isHidden = true
     }
 
     private func fetchExplanationIfNeeded() {
-        guard TranslateSettings.shared.popupShowExplanation,
+        // 入口未确认前不自动生成/展开，避免默认态被扩展区撑开
+        guard false, TranslateSettings.shared.popupShowExplanation,
               TranslateSettings.shared.hasAPIKeyConfigured,
               !currentOriginal.isEmpty, !currentTranslation.isEmpty,
               currentExplanation.isEmpty else { return }
@@ -394,11 +350,27 @@ final class PopupWindow: NSPanel {
         guard !currentTranslation.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(currentTranslation, forType: .string)
-        statusLabel.stringValue = "已复制 ✓"
+        copyButton.title = "✓ 已复制"
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-            guard let self = self, self.statusLabel.stringValue == "已复制 ✓" else { return }
-            self.statusLabel.stringValue = self.currentEngineName
+            self?.copyButton.title = "⧉ 复制"
         }
+    }
+    @objc private func toggleFavorite() {
+        guard !currentOriginal.isEmpty, !currentTranslation.isEmpty else { return }
+        if HistoryStore.shared.records.first(where: { $0.source == currentOriginal }) == nil {
+            let detected = TranslationService.shared.detectLanguage(of: currentOriginal)
+            HistoryStore.shared.add(source: currentOriginal, translation: currentTranslation,
+                engine: currentEngineName, sourceLang: detected,
+                targetLang: TranslationService.shared.targetLanguage(for: currentOriginal))
+        }
+        guard let record = HistoryStore.shared.records.first(where: { $0.source == currentOriginal }) else { return }
+        HistoryStore.shared.toggleFavorite(id: record.id)
+        refreshFavoriteButton()
+    }
+    private func refreshFavoriteButton() {
+        let fav = HistoryStore.shared.records.first { $0.source == currentOriginal }?.favorite ?? false
+        favoriteButton.title = fav ? "★" : "☆"
+        favoriteButton.toolTip = fav ? "取消收藏" : "收藏"
     }
     @objc private func teachCorrection() {
         guard !currentOriginal.isEmpty, !currentTranslation.isEmpty else { return }
@@ -406,7 +378,7 @@ final class PopupWindow: NSPanel {
                                  current: currentTranslation) { [weak self] correct in
             guard let self else { return }
             self.currentTranslation = correct
-            self.resultLabel.stringValue = correct
+            self.setResultText(correct)
             self.statusLabel.stringValue = "已记住这个译法 ✓"
         }
     }
@@ -441,6 +413,12 @@ final class PopupWindow: NSPanel {
 
     override func cancelOperation(_ sender: Any?) { SpeechService.shared.stop(); orderOut(nil) }
 
+    /// Demo 340，窄屏按 max-width: calc(100% - 40px) 收缩
+    static func popupWidth() -> CGFloat {
+        let visible = NSScreen.main?.visibleFrame.width ?? demoWidth
+        return min(demoWidth, max(260, visible - 40))
+    }
+
     func show(original: String, near mouse: NSPoint) {
         generation += 1
         explainTask?.cancel(); followUpTask?.cancel()
@@ -452,14 +430,16 @@ final class PopupWindow: NSPanel {
         alternatesStack.isHidden = true
         originalLabel.stringValue = TranslateSettings.shared.showOriginal ? original : ""
         originalLabel.isHidden = !TranslateSettings.shared.showOriginal
-        resultLabel.stringValue = "正在翻译…"
+        setResultText("正在翻译…")
         currentEngineName = TranslateSettings.shared.engine.displayName
         statusLabel.stringValue = currentEngineName
         spinner.startAnimation(nil)
+        copyButton.title = "⧉ 复制"
+        refreshFavoriteButton()
         refreshExplanationVisibility()
 
         var frame = self.frame
-        frame.size.width = 380
+        frame.size.width = Self.popupWidth()
         frame.size.height = 150
         var origin = NSPoint(x: mouse.x + 12, y: mouse.y - frame.height - 8)
         if let screen = NSScreen.main {
@@ -486,7 +466,7 @@ final class PopupWindow: NSPanel {
         let visible = (self.screen ?? NSScreen.main)?.visibleFrame ?? .zero
         if h > visible.height, visible.height > 0 { h = visible.height }
         var f = frame
-        f.size.width = 380
+        f.size.width = Self.popupWidth()
         f.size.height = h
         f.origin.y = frame.origin.y + frame.height - h
         if visible.height > 0 {
@@ -500,6 +480,12 @@ final class PopupWindow: NSPanel {
         setFrame(f, display: true, animate: true)
     }
 
+    private func setResultText(_ text: String) {
+        let style = NSMutableParagraphStyle(); style.lineHeightMultiple = 1.6 / 1.2
+        resultLabel.attributedStringValue = NSAttributedString(string: text, attributes: [
+            .font: NSFont.systemFont(ofSize: 14.5),
+            .foregroundColor: DesignSystem.protoText, .paragraphStyle: style])
+    }
     func showResult(_ text: String) {
         showResult(text, engineName: TranslateSettings.shared.engine.displayName)
     }
@@ -508,9 +494,10 @@ final class PopupWindow: NSPanel {
     func showResult(_ text: String, engineName: String) {
         currentTranslation = text
         spinner.stopAnimation(nil)
-        resultLabel.stringValue = text
+        setResultText(text)
         currentEngineName = engineName
         statusLabel.stringValue = engineName
+        refreshFavoriteButton()
         // 新一次翻译先清掉上次的对照区
         alternatesStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         alternatesStack.isHidden = true
@@ -529,7 +516,7 @@ final class PopupWindow: NSPanel {
             label.lineBreakMode = .byWordWrapping
             label.usesSingleLineMode = false
             label.cell?.wraps = true
-            label.preferredMaxLayoutWidth = 304
+            label.preferredMaxLayoutWidth = Self.demoWidth - 36
             label.maximumNumberOfLines = 0
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             label.isSelectable = true
@@ -540,13 +527,14 @@ final class PopupWindow: NSPanel {
             alternatesStack.addArrangedSubview(label)
             label.widthAnchor.constraint(equalTo: alternatesStack.widthAnchor).isActive = true
         }
-        alternatesStack.isHidden = false
-        resizeToContent()
+        // 对照区入口/展开态待确认：数据已备好，第一批默认态不展开
+        alternatesStack.isHidden = true
     }
 
     func showError(_ message: String) {
         spinner.stopAnimation(nil)
-        resultLabel.stringValue = "翻译失败，请检查网络或 API Key 设置"
+        setResultText("翻译失败，请检查网络或 API Key 设置")
         statusLabel.stringValue = message
+        resizeToContent()
     }
 }
