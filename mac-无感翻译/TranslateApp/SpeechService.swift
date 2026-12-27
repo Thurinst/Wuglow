@@ -134,7 +134,8 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
         let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalized.isEmpty else { return }
         let lang = language.hasPrefix("zh") ? "zh" : "en"
-        // 单飞：同文本朗读/下载中或刚读完短窗内再点，不重启播放。
+        // p2u 点击即重读：同文本再点也打断从头读，计数照记；
+        // 防碎读靠 cancelPlayback 身份清理+250ms 取消屏障+pending 取消。
         // 旧实现靠 synthesizer.isSpeaking 判忙：utterance 已入队未开读时
         // isSpeaking 可能为 false，连点便叠入队列；且旧 utterance 的
         // didCancel 按 speechString 清 currentText，会误清新请求状态，
@@ -231,9 +232,9 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
         return had
     }
 
-    /// 入队新朗读：刚取消过系统 utterance 时延迟 150ms 等取消落定，
-    /// 否则立即开始。延迟期间再点同文本被 gate 挡下，点不同文本/
-    /// stop 会取消本 work item，不会叠播。
+    /// 入队新朗读：刚取消过系统 utterance 时延迟等取消落定，
+    /// 否则立即开始。延迟期间再点（同/不同文本）或 stop 会取消本
+    /// work item，只播最后一次，不叠播不碎读。
     private func scheduleStart(id: Int, afterCancellingSystem: Bool,
                                _ start: @escaping () -> Void) {
         // 取消屏障：距上次 stopSpeaking 不足 250ms 一律延迟剩余时间，

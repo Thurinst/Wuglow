@@ -256,6 +256,17 @@ enum DesignSystem {
     /// 边框+9 圆角不一致）；宽=文字+32（small +22），高 34/28，文字居中。
     final class ProtoButton: NSButton {
         var primary = false; var smallBtn = false; var danger = false
+        // p2u 按下动效：高亮+内缩，松开恢复，点击可感知
+        private(set) var isPressed = false {
+            didSet { needsDisplay = true }
+        }
+        override func mouseDown(with event: NSEvent) {
+            guard isEnabled else { super.mouseDown(with: event); return }
+            isPressed = true
+            displayIfNeeded()
+            super.mouseDown(with: event) // 内部 tracking，松开后返回并触发 action
+            isPressed = false
+        }
         override var title: String {
             didSet { invalidateIntrinsicContentSize(); needsDisplay = true }
         }
@@ -267,12 +278,16 @@ enum DesignSystem {
                           height: smallBtn ? 28 : 34)
         }
         override func draw(_ dirtyRect: NSRect) {
-            let r = bounds.insetBy(dx: 0.5, dy: 0.5)
+            let pressed = isPressed || isHighlighted
+            let r = bounds.insetBy(dx: pressed ? 1.5 : 0.5,
+                                   dy: pressed ? 1.5 : 0.5)
             let path = NSBezierPath(roundedRect: r,
                                     xRadius: smallBtn ? 7 : 9,
                                     yRadius: smallBtn ? 7 : 9)
             let alpha: CGFloat = isEnabled ? 1 : 0.45
-            (primary ? accent : card2Background).withAlphaComponent(alpha).setFill()
+            let base = primary ? accent : card2Background
+            (pressed ? base.blended(withFraction: 0.25, of: accent) ?? base
+                     : base).withAlphaComponent(alpha).setFill()
             path.fill()
             if !primary {
                 protoBorder.withAlphaComponent(alpha).setStroke()

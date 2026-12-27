@@ -135,22 +135,16 @@ struct SpeechGate {
     private var activeExpiresAt: Date?
     private var lastFinishedKey: String?
     private var lastFinishedAt: Date?
-    /// 读完后同文本防连点短窗（秒）：窗内再点只计数不重播，窗外可重听
-    static let replayGuardSeconds: TimeInterval = 0.6
+    // p2u 机主定版：点击即重读——同文本正在读/刚读完再点都打断重启，
+    // 不再有防连点短窗。防碎读靠 SpeechService 取消屏障+pending 取消，
+    // 不靠吞点击。
 
     /// 尝试开始一次朗读。返回 (请求 id, 是否应真正播放)。
     /// shouldStart=false 时 id 为当前 active id（或 0），调用方不得播放。
     mutating func begin(key: String, estimatedSeconds: TimeInterval,
                         now: Date = Date()) -> (id: Int, shouldStart: Bool) {
-        if let activeKey, activeKey == key,
-           let exp = activeExpiresAt, now < exp {
-            return (activeID, false) // 同文本正在读/下载中：不重启
-        }
-        if activeKey == nil, lastFinishedKey == key,
-           let finished = lastFinishedAt,
-           now.timeIntervalSince(finished) < Self.replayGuardSeconds {
-            return (0, false) // 刚读完立刻连点：不重播
-        }
+        // 同文本也 supersede：新 id 使旧回调失效，调用方 cancelPlayback
+        // 打断旧播放后从头读（哪怕正在读 10 秒长句也立即重来）。
         activeID += 1
         activeKey = key
         activeExpiresAt = now.addingTimeInterval(max(3, min(900, estimatedSeconds)))
