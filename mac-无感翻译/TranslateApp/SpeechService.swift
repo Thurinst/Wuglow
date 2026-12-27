@@ -16,6 +16,12 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
     private var ttsTask: URLSessionDataTask?
     private var audioPlayer: AVAudioPlayer?
     private var generation = 0
+    // p2n 单飞闸门 + 当前 utterance 身份：旧回调不得清新状态；
+    // stop 后延迟入队，避免 stopSpeaking 异步取消与新 utterance 竞态
+    // （真机现象：brake 读成 bre、ba、brake 三段重启）。
+    private var gate = SpeechGate()
+    private var activeUtterance: AVSpeechUtterance?
+    private var pendingStart: DispatchWorkItem?
 
     private struct PendingPlayback {
         let utterance: AVSpeechUtterance? // 系统语音才有；DeepSeek 为 nil
@@ -78,27 +84,41 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
 
     /// 设置页试听（系统音色）：用指定音色（nil=系统默认）读一句样例，不记任何统计
     func previewVoice(identifier: String?, language: String) {
-        stop()
         let sample = language.hasPrefix("zh")
             ? "你好，这是中文朗读的音色试听。"
             : "Hello, this is a preview of the English voice."
-        currentText = sample // 防同文本喇叭误判；不设 pending，不计数
-        speakWithSystemVoice(sample, language: language, voiceIdentifier: identifier)
+        let (id, shouldStart) = gate.begin(
+            key: "preview|" + language + "|" + sample,
+            estimatedSeconds: Double(sample.count) * 0.35)
+        guard shouldStart else { return }
+        let hadSystemUtterance = cancelPlayback()
+        currentText = sample // 不设 pending，不计数
+        scheduleStart(id: id, afterCancellingSystem: hadSystemUtterance) { [weak self] in
+            self?.speakWithSystemVoice(sample, language: language,
+                                       voiceIdentifier: identifier)
+        }
     }
 
     /// 设置页试听（DeepSeek 音色 stella/tide）：不记任何统计；
     /// 无 Key/请求失败时回退系统语音试听，不静默无声。
     func previewDeepSeekVoice(_ voiceID: String) {
-        stop()
         let sample = "你好，这是 DeepSeek 语音试听。Hello, this is a DeepSeek voice preview."
+        let (id, shouldStart) = gate.begin(
+            key: "preview|deepseek|" + voiceID + "|" + sample,
+            estimatedSeconds: Double(sample.count) * 0.35 + 15)
+        guard shouldStart else { return }
+        let hadSystemUtterance = cancelPlayback()
         currentText = sample
         let gen = generation
-        fetchDeepSeekAudio(text: sample, voiceID: voiceID) { [weak self] data in
-            guard let self, self.generation == gen else { return }
-            if let data, self.playAudio(data) {
-                return
+        scheduleStart(id: id, afterCancellingSystem: hadSystemUtterance) { [weak self] in
+            guard let self else { return }
+            self.fetchDeepSeekAudio(text: sample, voiceID: voiceID) { [weak self] data in
+                guard let self, self.generation == gen, self.gate.isActive(id: id)
+                else { return }
+                if let data, self.playAudio(data) { return }
+                self.speakWithSystemVoice(sample, language: "zh-CN",
+                                          voiceIdentifier: nil)
             }
-            self.speakWithSystemVoice(sample, language: "zh-CN", voiceIdentifier: nil)
         }
     }
 
@@ -108,46 +128,105 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
     func speak(_ text: String, language: String,
                kind: PlaybackKind = .translation,
                trigger: String = "manual", entry: String = "unknown") {
-        guard !text.isEmpty else { return }
+        let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty else { return }
         let lang = language.hasPrefix("zh") ? "zh" : "en"
-        let isBusy = synthesizer.isSpeaking || (audioPlayer?.isPlaying ?? false) || ttsTask != nil
-        if isBusy, currentText == text {
-            // 同文本朗读/下载中再点喇叭：点击事实照记，不重启播放
+        // 单飞：同文本朗读/下载中或刚读完短窗内再点，不重启播放。
+        // 旧实现靠 synthesizer.isSpeaking 判忙：utterance 已入队未开读时
+        // isSpeaking 可能为 false，连点便叠入队列；且旧 utterance 的
+        // didCancel 按 speechString 清 currentText，会误清新请求状态，
+        // 于是同一词被反复打断重启（bre、ba、brake）。
+        let key = "\(kind)|\(lang)|\(normalized)"
+        let (id, shouldStart) = gate.begin(
+            key: key,
+            estimatedSeconds: Double(normalized.count) * 0.35 + 15)
+        if !shouldStart {
+            // 点击事实照记（手动），播放不重启；自动朗读不重复记
             if trigger == "manual" {
                 DataLayer.shared.recordPlaybackClick(
-                    text: text, kind: kind, trigger: trigger, entry: entry, lang: lang)
+                    text: normalized, kind: kind, trigger: trigger,
+                    entry: entry, lang: lang)
             }
             return
         }
-        stop()
-        currentText = text
+        let hadSystemUtterance = cancelPlayback()
+        currentText = normalized
         // 点击计数：手动点喇叭即记一次；自动播放单独记 trigger=auto，不冒充点击
         if trigger == "manual" || trigger == "auto" {
             DataLayer.shared.recordPlaybackClick(
-                text: text, kind: kind, trigger: trigger, entry: entry, lang: lang)
+                text: normalized, kind: kind, trigger: trigger,
+                entry: entry, lang: lang)
         }
         let settings = TranslateSettings.shared
         // 超长文本不走 DeepSeek（接口上限 10000 计费字符且按字收费、延迟大），直接系统语音
-        if settings.speechEngine == "deepseek", text.count <= 2000,
-           !settings.resolvedDeepSeekTTSKey.isEmpty {
-            pending = PendingPlayback(utterance: nil, text: text,
-                                      kind: kind, trigger: trigger, entry: entry, lang: lang)
-            let gen = generation
-            fetchDeepSeekAudio(text: text, voiceID: settings.deepSeekVoice) { [weak self] data in
-                guard let self, self.generation == gen else { return }
-                if let data, self.playAudio(data) {
-                    self.pending?.startedAt = Date()
-                    return
+        let useDeepSeek = settings.speechEngine == "deepseek"
+            && normalized.count <= 2000
+            && !settings.resolvedDeepSeekTTSKey.isEmpty
+        let gen = generation
+        scheduleStart(id: id, afterCancellingSystem: hadSystemUtterance) { [weak self] in
+            guard let self, self.gate.isActive(id: id) else { return }
+            if useDeepSeek {
+                self.pending = PendingPlayback(
+                    utterance: nil, text: normalized,
+                    kind: kind, trigger: trigger, entry: entry, lang: lang)
+                self.fetchDeepSeekAudio(
+                    text: normalized,
+                    voiceID: settings.deepSeekVoice) { [weak self] data in
+                    guard let self, self.generation == gen,
+                          self.gate.isActive(id: id) else { return }
+                    if let data, self.playAudio(data) {
+                        self.pending?.startedAt = Date()
+                        return
+                    }
+                    // 失败回退系统语音只发生一次：计数已在入口记过，
+                    // 这里只补播放与完成信号，不与 DeepSeek 叠加
+                    self.pending = nil
+                    self.speakWithSystemVoice(
+                        normalized, language: language, voiceIdentifier: nil,
+                        kind: kind, trigger: trigger, entry: entry)
                 }
-                // 失败回退系统语音：计数已在入口记过，这里只补播放与完成信号
-                self.pending = nil
-                self.speakWithSystemVoice(text, language: language, voiceIdentifier: nil,
-                                          kind: kind, trigger: trigger, entry: entry)
+            } else {
+                self.speakWithSystemVoice(
+                    normalized, language: language, voiceIdentifier: nil,
+                    kind: kind, trigger: trigger, entry: entry)
             }
-        } else {
-            speakWithSystemVoice(text, language: language, voiceIdentifier: nil,
-                                 kind: kind, trigger: trigger, entry: entry)
         }
+    }
+
+    /// 取消当前播放/下载但保留 gate 的新请求。返回是否刚取消过系统
+    /// utterance（已入队未开读也算）：stopSpeaking 是异步的，紧接着
+    /// 入队新 utterance 会被旧取消竞态打断，调用方须短延迟再入队。
+    @discardableResult
+    private func cancelPlayback() -> Bool {
+        generation += 1
+        pendingStart?.cancel()
+        pendingStart = nil
+        pending = nil
+        ttsTask?.cancel()
+        ttsTask = nil
+        audioPlayer?.stop()
+        audioPlayer = nil
+        let hadSystemUtterance = activeUtterance != nil || synthesizer.isSpeaking
+        // 无条件 stop：旧实现仅 isSpeaking 时才停，已入队未开读的
+        // utterance 取消不掉，会在队列里叠加逐个播放
+        synthesizer.stopSpeaking(at: .immediate)
+        activeUtterance = nil
+        return hadSystemUtterance
+    }
+
+    /// 入队新朗读：刚取消过系统 utterance 时延迟 150ms 等取消落定，
+    /// 否则立即开始。延迟期间再点同文本被 gate 挡下，点不同文本/
+    /// stop 会取消本 work item，不会叠播。
+    private func scheduleStart(id: Int, afterCancellingSystem: Bool,
+                               _ start: @escaping () -> Void) {
+        guard afterCancellingSystem else { start(); return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.gate.isActive(id: id) else { return }
+            self.pendingStart = nil
+            start()
+        }
+        pendingStart = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
     }
 
     /// 系统语音播放本体。kind/trigger/entry 为 nil 时是试听，不设 pending、不记完成信号；
@@ -168,6 +247,7 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
                                       kind: kind, trigger: trigger, entry: entry,
                                       lang: language.hasPrefix("zh") ? "zh" : "en")
         }
+        activeUtterance = utter
         synthesizer.speak(utter)
     }
 
@@ -212,8 +292,11 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
         do {
             let player = try AVAudioPlayer(data: data)
             player.delegate = self
-            guard player.prepareToPlay(), player.play() else { return false }
-            audioPlayer = player
+            audioPlayer = player // 先登记身份，delegate 回调按身份核对
+            guard player.prepareToPlay(), player.play() else {
+                if audioPlayer === player { audioPlayer = nil }
+                return false
+            }
             return true
         } catch {
             return false
@@ -222,16 +305,10 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
 
     func stop() {
         // 清待播放状态（计数已在点击时完成，打断不影响已记次数）；
-        // generation 递增使在途 DeepSeek 请求结果作废，Esc/关闭立即生效
-        generation += 1
-        pending = nil
-        ttsTask?.cancel()
-        ttsTask = nil
-        audioPlayer?.stop()
-        audioPlayer = nil
-        if synthesizer.isSpeaking {
-            synthesizer.stopSpeaking(at: .immediate)
-        }
+        // generation 递增使在途 DeepSeek 请求结果作废，Esc/关闭立即生效。
+        // gate.stop 不设重播短窗：停下后立刻再点可马上重读。
+        gate.stop()
+        cancelPlayback()
         currentText = nil
     }
 
@@ -240,11 +317,8 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
         didPrewarm = true
         _ = voice(for: "en-US")
         _ = voice(for: "zh-CN")
-        let utter = AVSpeechUtterance(string: "a")
-        utter.voice = voice(for: "en-US")
-        utter.rate = 0.5
-        utter.volume = 0
-        synthesizer.speak(utter) // 不设 pending，不计数
+        // p2n：不再入队静音 utterance 预热——队列里留着 utterance 会与
+        // 第一次真实朗读的 stop/入队竞态；只预解析音色对象
     }
 
     // MARK: AVSpeechSynthesizerDelegate
@@ -252,35 +326,46 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer,
                            didFinish utterance: AVSpeechUtterance) {
         // 点击计数已在点击时完成；完成只记学习信号，不重复计点击
+        // 只认当前 utterance 身份：旧 utterance 的迟到回调不得清新状态
+        guard activeUtterance === utterance else { return }
+        activeUtterance = nil
         if let p = pending, p.utterance === utterance {
             recordCompleted(p)
             pending = nil
         }
-        if currentText == utterance.speechString { currentText = nil }
+        currentText = nil
+        gate.finish(id: gate.activeID)
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer,
                            didCancel utterance: AVSpeechUtterance) {
+        guard activeUtterance === utterance else { return }
+        activeUtterance = nil
         if pending?.utterance === utterance { pending = nil }
-        if currentText == utterance.speechString { currentText = nil }
+        currentText = nil
+        gate.finish(id: gate.activeID)
     }
 
     // MARK: AVAudioPlayerDelegate（DeepSeek 音频）
 
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        guard audioPlayer === player else { return } // 旧播放器回调忽略
         if flag, let p = pending, p.utterance == nil {
             recordCompleted(p)
         }
         if pending?.utterance == nil { pending = nil }
         audioPlayer = nil
         currentText = nil
+        gate.finish(id: gate.activeID)
     }
 
     func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
         // 解码中途出错：按未完成处理，不记完成信号（点击计数已记，不回滚）
+        guard audioPlayer === player else { return }
         if pending?.utterance == nil { pending = nil }
         audioPlayer = nil
         currentText = nil
+        gate.finish(id: gate.activeID)
     }
 
     private func recordCompleted(_ p: PendingPlayback) {

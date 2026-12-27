@@ -123,6 +123,62 @@ enum SpeechEngineAvailability {
     }
 }
 
+// MARK: 朗读单飞闸门（p2n：防 bre/ba/brake 式重复重启）
+
+/// 纯逻辑单飞闸门：同一文本朗读中/刚读完短窗内再触发不重启播放
+/// （点击计数由调用方照记）；不同文本 supersede 旧请求；
+/// 旧请求的完成/取消回调（id 不匹配）不得清掉新请求状态。
+/// active 有估算过期时间，防 delegate 回调丢失后永久卡死不能再读。
+struct SpeechGate {
+    private(set) var activeID = 0
+    private(set) var activeKey: String?
+    private var activeExpiresAt: Date?
+    private var lastFinishedKey: String?
+    private var lastFinishedAt: Date?
+    /// 读完后同文本防连点短窗（秒）：窗内再点只计数不重播，窗外可重听
+    static let replayGuardSeconds: TimeInterval = 0.6
+
+    /// 尝试开始一次朗读。返回 (请求 id, 是否应真正播放)。
+    /// shouldStart=false 时 id 为当前 active id（或 0），调用方不得播放。
+    mutating func begin(key: String, estimatedSeconds: TimeInterval,
+                        now: Date = Date()) -> (id: Int, shouldStart: Bool) {
+        if let activeKey, activeKey == key,
+           let exp = activeExpiresAt, now < exp {
+            return (activeID, false) // 同文本正在读/下载中：不重启
+        }
+        if activeKey == nil, lastFinishedKey == key,
+           let finished = lastFinishedAt,
+           now.timeIntervalSince(finished) < Self.replayGuardSeconds {
+            return (0, false) // 刚读完立刻连点：不重播
+        }
+        activeID += 1
+        activeKey = key
+        activeExpiresAt = now.addingTimeInterval(max(3, min(900, estimatedSeconds)))
+        return (activeID, true)
+    }
+
+    /// 播放完成/取消：仅当前 active 请求可清状态，旧回调直接忽略。
+    mutating func finish(id: Int, now: Date = Date()) {
+        guard id == activeID, let key = activeKey else { return }
+        lastFinishedKey = key
+        lastFinishedAt = now
+        activeKey = nil
+        activeExpiresAt = nil
+    }
+
+    /// 用户主动停止（Esc/关闭/紧急取消）：清 active 且不设重播短窗，
+    /// 停下后立刻再点应能马上重读。
+    mutating func stop() {
+        activeKey = nil
+        activeExpiresAt = nil
+        lastFinishedKey = nil
+        lastFinishedAt = nil
+    }
+
+    func isActive(id: Int) -> Bool { activeKey != nil && id == activeID }
+    var hasActive: Bool { activeKey != nil }
+}
+
 // MARK: 统计下钻（UI_DESIGN §4.10，用户定版）
 
 enum StatisticsDrilldown: String, CaseIterable {

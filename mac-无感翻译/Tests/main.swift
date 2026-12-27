@@ -1466,5 +1466,41 @@ check(!SecretEditLogic.shouldSave(dirty: false, loadedValue: "k",
                                     currentValue: "k2"),
       "keychain lazy revealed key saves only when changed")
 
+// p2n 朗读单飞闸门：同文本不重启、旧回调不清新状态、停后可立即重读
+do {
+    var gate = SpeechGate()
+    let t0 = Date(timeIntervalSince1970: 1_000_000)
+    let first = gate.begin(key: "original|en|brake", estimatedSeconds: 5, now: t0)
+    check(first.shouldStart, "speech gate first click starts")
+    let again = gate.begin(key: "original|en|brake", estimatedSeconds: 5,
+                           now: t0.addingTimeInterval(0.2))
+    check(!again.shouldStart && again.id == first.id,
+          "speech gate same text while playing does not restart")
+    let other = gate.begin(key: "translation|zh|制动器；刹车",
+                           estimatedSeconds: 5, now: t0.addingTimeInterval(0.3))
+    check(other.shouldStart && other.id != first.id,
+          "speech gate different text supersedes")
+    gate.finish(id: first.id, now: t0.addingTimeInterval(0.4))
+    check(gate.isActive(id: other.id),
+          "speech gate stale finish does not clear new request")
+    gate.finish(id: other.id, now: t0.addingTimeInterval(1))
+    let tooSoon = gate.begin(key: "translation|zh|制动器；刹车",
+                             estimatedSeconds: 5, now: t0.addingTimeInterval(1.2))
+    check(!tooSoon.shouldStart,
+          "speech gate replay guard blocks immediate reclick")
+    let rehear = gate.begin(key: "translation|zh|制动器；刹车",
+                            estimatedSeconds: 5, now: t0.addingTimeInterval(2))
+    check(rehear.shouldStart, "speech gate rehear allowed after guard window")
+    gate.stop()
+    let afterStop = gate.begin(key: "translation|zh|制动器；刹车",
+                               estimatedSeconds: 5, now: t0.addingTimeInterval(2.1))
+    check(afterStop.shouldStart, "speech gate stop allows immediate replay")
+    var stuck = SpeechGate()
+    _ = stuck.begin(key: "original|en|brake", estimatedSeconds: 3, now: t0)
+    let expired = stuck.begin(key: "original|en|brake", estimatedSeconds: 3,
+                              now: t0.addingTimeInterval(10))
+    check(expired.shouldStart, "speech gate expired active does not deadlock")
+}
+
 print(failures == 0 ? "ALL PASS" : "\(failures) FAILURES")
 exit(failures == 0 ? 0 : 1)
