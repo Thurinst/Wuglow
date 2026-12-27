@@ -7,6 +7,28 @@ private final class PassthroughLabel: NSTextField {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
+/// 主窗口原文/译文占位：自绘而非 NSTextField。
+/// NSTextField 固有高度按单行字高估算，19pt 中文字形上下会被裁（p2s 真机截图）；
+/// 这里固定 32pt 行盒、按 1.5 行高在盒内绘制，与 NSTextView 首行基线对齐。
+private final class PlaceholderLabel: NSView {
+    var stringValue: String { didSet { needsDisplay = true } }
+    var font: NSFont = .systemFont(ofSize: 19) { didSet { needsDisplay = true } }
+    var textColor: NSColor = .placeholderTextColor { didSet { needsDisplay = true } }
+    init(string: String) { stringValue = string; super.init(frame: .zero) }
+    required init?(coder: NSCoder) { fatalError() }
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: 32) }
+    override func draw(_ dirtyRect: NSRect) {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineHeightMultiple = 1.5
+        paragraph.lineBreakMode = .byTruncatingTail
+        (stringValue as NSString).draw(
+            in: NSRect(x: 0, y: 2, width: bounds.width, height: 30),
+            withAttributes: [.font: font, .foregroundColor: textColor, .paragraphStyle: paragraph])
+    }
+}
+
 /// 主窗口：按原型 HTML 还原（p2k 分工 A）。左侧导航 216 固定，内容区
 /// 页头 + 说明 + translate-wrap 卡片（历史 230 + pane）；窗口放大时
 /// 内距保持、卡片随宽伸缩、文字换行，不拉伸不贴边。
@@ -222,8 +244,8 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     private let historyTable = NSTableView()
     private let searchField = NSSearchField()
     private let historyCountLabel = NSTextField(labelWithString: "")
-    private let inputPlaceholderLabel = PassthroughLabel(labelWithString: "输入要翻译的文字…")
-    private let outputPlaceholderLabel = PassthroughLabel(labelWithString: "输入译文，会自动翻回原文…")
+    private let inputPlaceholderLabel = PlaceholderLabel(string: "输入要翻译的文字…")
+    private let outputPlaceholderLabel = PlaceholderLabel(string: "输入译文，会自动翻回原文…")
     /// 主操作按钮（原型 .btn.primary），buildUI 里用 DesignSystem.protoButton 生成
     private var translateButton: NSButton!
     private lazy var historyWidthConstraint: NSLayoutConstraint = {
@@ -498,8 +520,8 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
             inputPlaceholderLabel.leadingAnchor.constraint(equalTo: inputScroll.leadingAnchor, constant: 2),
             inputPlaceholderLabel.trailingAnchor.constraint(lessThanOrEqualTo: inputScroll.trailingAnchor, constant: -2),
         ])
-        inputPlaceholderLabel.lineBreakMode = .byTruncatingTail
         inputPlaceholderLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        inputPlaceholderLabel.heightAnchor.constraint(equalToConstant: 32).isActive = true
 
         let fieldDivider = NSBox()
         fieldDivider.boxType = .separator
@@ -524,8 +546,8 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
             outputPlaceholderLabel.leadingAnchor.constraint(equalTo: outputScroll.leadingAnchor, constant: 2),
             outputPlaceholderLabel.trailingAnchor.constraint(lessThanOrEqualTo: outputScroll.trailingAnchor, constant: -2),
         ])
-        outputPlaceholderLabel.lineBreakMode = .byTruncatingTail
         outputPlaceholderLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        outputPlaceholderLabel.heightAnchor.constraint(equalToConstant: 32).isActive = true
 
         polishHintLabel.font = .systemFont(ofSize: 12.5)
         polishHintLabel.textColor = DesignSystem.accent
@@ -723,8 +745,8 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
             actionRow.widthAnchor.constraint(equalTo: paneStack.widthAnchor),
             statusRow.widthAnchor.constraint(equalTo: paneStack.widthAnchor),
             engineHintLabel.widthAnchor.constraint(equalTo: paneStack.widthAnchor),
-            inputScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
-            outputScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
+            inputScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 96),
+            outputScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 96),
         ])
         let equalHeights = inputScroll.heightAnchor.constraint(equalTo: outputScroll.heightAnchor)
         equalHeights.priority = .defaultLow
