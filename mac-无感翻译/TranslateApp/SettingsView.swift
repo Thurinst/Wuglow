@@ -58,16 +58,16 @@ private final class HotkeyRecordButton: NSButton {
 /// 设置窗口：Apple HIG 风格，分四个标签页：通用 / 翻译服务 / 快捷键 / 关于
 final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     // MARK: 通用
-    private let launchCheck = NSSwitch()
-    private let autoUpdateCheck = NSSwitch()
-    private let statusBarNameCheck = NSSwitch()
-    private let autoCheck = NSSwitch()
-    private let dragSelectCheck = NSSwitch()
-    private let doubleClickSelectCheck = NSSwitch()
-    private let popButtonCheck = NSSwitch()
-    private let recordHistoryCheck = NSSwitch()
-    private let clipboardWatchCheck = NSSwitch()
-    private let autoSpeakCheck = NSSwitch()
+    private let launchCheck = DesignSystem.ProtoSwitch()
+    private let autoUpdateCheck = DesignSystem.ProtoSwitch()
+    private let statusBarNameCheck = DesignSystem.ProtoSwitch()
+    private let autoCheck = DesignSystem.ProtoSwitch()
+    private let dragSelectCheck = DesignSystem.ProtoSwitch()
+    private let doubleClickSelectCheck = DesignSystem.ProtoSwitch()
+    private let popButtonCheck = DesignSystem.ProtoSwitch()
+    private let recordHistoryCheck = DesignSystem.ProtoSwitch()
+    private let clipboardWatchCheck = DesignSystem.ProtoSwitch()
+    private let autoSpeakCheck = DesignSystem.ProtoSwitch()
     // 朗读音色：中英文分开选，第一项「系统默认」（identifier=nil），其余与 popup 顺序一一对应
     private let chineseVoicePopup = NSPopUpButton()
     private let englishVoicePopup = NSPopUpButton()
@@ -77,15 +77,15 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private let speechEnginePopup = NSPopUpButton()
     private let deepSeekVoicePopup = NSPopUpButton()
     private let deepSeekKeyField = NSSecureTextField(string: "")
-    private let showOriginalCheck = NSSwitch()
-    private let popupExplainCheck = NSSwitch()
-    private let clipboardCheck = NSSwitch()
+    private let showOriginalCheck = DesignSystem.ProtoSwitch()
+    private let popupExplainCheck = DesignSystem.ProtoSwitch()
+    private let clipboardCheck = DesignSystem.ProtoSwitch()
 
     // MARK: 翻译服务
     private let enginePopup = NSPopUpButton()
-    private let googleCheck = NSSwitch()
-    private let deepLCheck = NSSwitch()
-    private let aiCheck = NSSwitch()
+    private let googleCheck = DesignSystem.ProtoSwitch()
+    private let deepLCheck = DesignSystem.ProtoSwitch()
+    private let aiCheck = DesignSystem.ProtoSwitch()
     private let apiBaseField = NSTextField(string: "")
     private let apiKeyField = NSSecureTextField(string: "")
     private let modelField = NSTextField(string: "")
@@ -95,9 +95,9 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     // MARK: 快捷键
     private var hotkeyButtons: [HotkeyRecordButton] = []
     // 本地记忆三开关：采集/检索真实生效；AI 辅助规划中，禁用不伪装
-    private let memoryCollectSwitch = NSSwitch()
-    private let memoryRetrievalSwitch = NSSwitch()
-    private let aiAssistSwitch = NSSwitch()
+    private let memoryCollectSwitch = DesignSystem.ProtoSwitch()
+    private let memoryRetrievalSwitch = DesignSystem.ProtoSwitch()
+    private let aiAssistSwitch = DesignSystem.ProtoSwitch()
     private var rootView: NSView?
     // 钥匙串惰性读取（下一批）：打开/构建设置页不读机密，字段先空着；
     // 只有用户输入（dirty）或点「显示/编辑」异步读回后改动才保存，
@@ -155,16 +155,34 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         return l
     }
 
+    /// 字段行：左标签、右控件固定右列顶对齐（与 set-row 同骨架），
+    /// 控件宽度首选 340、窄窗可收缩，位置不跟标签长短跑
     private func row(_ title: String, _ view: NSView) -> NSView {
-        let label = DesignSystem.wrappingLabel(
-            title, font: .systemFont(ofSize: 13))
+        let label = DesignSystem.truncatingLabel(
+            title, font: .systemFont(ofSize: 13.5, weight: .semibold),
+            color: DesignSystem.protoText)
+        view.translatesAutoresizingMaskIntoConstraints = false
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let r = NSStackView(views: [label, view])
-        r.orientation = .horizontal
-        r.spacing = 8
-        r.alignment = .centerY
-        r.translatesAutoresizingMaskIntoConstraints = false
-        return r
+        let container = NSView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(label)
+        container.addSubview(view)
+        let width = view.widthAnchor.constraint(equalToConstant: 340)
+        width.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            label.topAnchor.constraint(equalTo: container.topAnchor),
+            label.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            label.trailingAnchor.constraint(
+                lessThanOrEqualTo: view.leadingAnchor, constant: -14),
+            view.topAnchor.constraint(equalTo: container.topAnchor),
+            view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            width,
+            container.heightAnchor.constraint(
+                greaterThanOrEqualTo: view.heightAnchor),
+            container.heightAnchor.constraint(
+                greaterThanOrEqualTo: label.heightAnchor),
+        ])
+        return container
     }
 
     private func tabView(label: String, views: [NSView]) -> NSTabViewItem {
@@ -216,22 +234,11 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         return item
     }
 
-    /// 原型 .set-row：左标题+说明，右控件（开关/下拉），满宽伸缩
+    /// 原型 .set-row（DesignSystem.setRow）：标题+说明左、控件固定右列
+    /// 与标题顶对齐、分隔线；开关为原型绿色 ProtoSwitch
     private func setRow(_ title: String, _ desc: String,
                         _ control: NSView) -> NSView {
-        let t = DesignSystem.truncatingLabel(
-            title, font: .systemFont(ofSize: 13.5, weight: .semibold),
-            color: DesignSystem.protoText)
-        var texts: [NSView] = [t]
-        if !desc.isEmpty { texts.append(DesignSystem.mutedTextLabel(desc)) }
-        let stack = DesignSystem.vStack(texts, spacing: 2)
-        control.translatesAutoresizingMaskIntoConstraints = false
-        let r = NSStackView(views: [stack, control])
-        r.orientation = .horizontal
-        r.alignment = .centerY
-        r.spacing = 16
-        r.translatesAutoresizingMaskIntoConstraints = false
-        return r
+        DesignSystem.setRow(title, desc, control)
     }
 
     private func settingsCard(_ title: String, badge: String? = nil,
@@ -247,7 +254,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         headRow.spacing = 8
         headRow.translatesAutoresizingMaskIntoConstraints = false
         return DesignSystem.card(
-            DesignSystem.vStack([headRow] + views, spacing: 12))
+            DesignSystem.cardStack(head: headRow, views: views))
     }
 
     private func buildUI() {
@@ -302,22 +309,30 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             title: "试听", target: self, action: #selector(previewDeepSeekVoice))
         deepSeekPreviewBtn.bezelStyle = .rounded
         DesignSystem.flexibleWidth(deepSeekKeyField, preferred: 300)
-        func voiceRow(_ title: String, _ popup: NSPopUpButton,
-                      _ preview: NSView) -> NSView {
-            let label = DesignSystem.wrappingLabel(
-                title, font: .systemFont(ofSize: 13))
-            popup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            preview.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            let r = NSStackView(views: [label, popup, preview])
-            r.orientation = .horizontal
-            r.spacing = 8
-            r.alignment = .centerY
-            r.translatesAutoresizingMaskIntoConstraints = false
-            return r
+        // 原型朗读行：标题+说明左、控件组固定右列顶对齐
+        func controlGroup(_ views: [NSView]) -> NSStackView {
+            for v in views {
+                v.translatesAutoresizingMaskIntoConstraints = false
+                v.setContentCompressionResistancePriority(
+                    .defaultLow, for: .horizontal)
+            }
+            let g = NSStackView(views: views)
+            g.orientation = .horizontal
+            g.alignment = .centerY
+            g.spacing = 8
+            g.translatesAutoresizingMaskIntoConstraints = false
+            return g
         }
-        speechEngineRow = voiceRow("朗读引擎：", speechEnginePopup, NSView())
-        deepSeekVoiceRow = voiceRow("DeepSeek 音色：", deepSeekVoicePopup,
-                                    deepSeekPreviewBtn)
+        speechEngineRow = setRow(
+            "朗读引擎",
+            "当前仅系统语音（离线免费）。添加 DeepSeek Key 后，这里才会出现 "
+            + "DeepSeek（联网收费，失败自动回退系统语音）",
+            controlGroup([speechEnginePopup]))
+        deepSeekVoiceRow = setRow(
+            "DeepSeek 音色",
+            "已添加 DeepSeek Key 后才出现：stella 女声 / tide 男声，"
+            + "中英文通用，联网收费",
+            controlGroup([deepSeekVoicePopup, deepSeekPreviewBtn]))
         deepSeekHintLabel = hint(
             "DeepSeek 语音为官方 TTS（stella 女声 / tide 男声，中英文共用），"
             + "联网按字符收费，朗读文本会发送给 DeepSeek。Key 可留空：AI 接口本身"
@@ -365,31 +380,52 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             hotkeyViews.append(setRow(action.title, "", button))
         }
 
-        // ---- 卡片分组（原型 set-row）----
+        // ---- 卡片分组：顺序按原型 demo（机主 2026-12-27 重发文件核对）----
+        // 划词触发 / 翻译服务（API）/ 朗读 / 本地自动记忆 / 记忆三开关 /
+        // AI 辅助记忆（独立区域，规划中）/ 记忆与隐私（其他）/ 快捷键。
+        // 原型没有的真实功能（启动与行为等）保留在对应卡后段或末尾，
+        // 不删功能、不伪装规划中。
+        let aiAuthBtn = DesignSystem.protoButton(
+            "查看首次授权说明", small: true, target: self,
+            action: #selector(showAIPlannedInfo))
+        let aiOrganizeBtn = DesignSystem.protoButton(
+            "立即整理（规划中）", small: true, target: self,
+            action: #selector(showAIPlannedInfo))
+        aiOrganizeBtn.isEnabled = false
+        let aiLogBtn = DesignSystem.protoButton(
+            "查看整理记录", small: true, target: self,
+            action: #selector(showAIPlannedInfo))
+        aiLogBtn.isEnabled = false
+        let aiRevokeBtn = DesignSystem.protoButton(
+            "撤销授权", small: true, target: self,
+            action: #selector(showAIPlannedInfo))
+        aiRevokeBtn.isEnabled = false
+        let manageExcludedBtn = DesignSystem.protoButton(
+            "管理名单", small: true, target: self,
+            action: #selector(manageExcludedApps))
+        let deleteDataBtn = GuardedDeleteButton(title: "删除…")
+        deleteDataBtn.onConfirm = { [weak self] in self?.deleteAllData() }
         let cards: [NSView] = [
-            settingsCard("启动与行为", [
-                setRow("开机自启", "", launchCheck),
-                setRow("启动时自动检查更新", "", autoUpdateCheck),
-                setRow("在状态栏显示名称",
-                       "图标旁显示「无感翻译」；状态栏菜单里也可勾选，两处同步",
-                       statusBarNameCheck),
-            ]),
             settingsCard("划词触发", [
                 setRow("划词翻译总开关",
                        "关掉则拖拽和双击选中都不翻译", autoCheck),
                 setRow("拖拽划词选中时翻译",
-                       "关掉则拖拽选中不翻译", dragSelectCheck),
+                       "两个触发方式分别开关；单击不读选区。关掉则拖拽选中不翻译",
+                       dragSelectCheck),
                 setRow("双击选中时翻译",
                        "双击/三击选词也出「译」图标；关掉则双击选中不翻译",
                        doubleClickSelectCheck),
+                setRow("复制翻译（默认关）",
+                       "开启后复制的文本会发送给当前翻译引擎。敏感 App "
+                       + "排除名单内的 App 中复制不自动翻译；来源靠前台 App "
+                       + "近似判断，快速切窗可能误判。",
+                       clipboardWatchCheck),
+                setRow("在状态栏显示名称",
+                       "图标旁显示「无感翻译」；状态栏菜单里也可勾选，两处同步",
+                       statusBarNameCheck),
                 setRow("点击「译」图标才翻译",
                        "划词后只显示小「译」图标，点一下才翻译；关掉则划词自动弹翻译",
                        popButtonCheck),
-                setRow("复制翻译（默认关）",
-                       "监听普通复制并自动翻译；开启后复制的文本会发送给当前翻译引擎。"
-                       + "敏感 App 排除名单内的 App 中复制不自动翻译；"
-                       + "来源靠前台 App 近似判断，快速切窗可能误判。",
-                       clipboardWatchCheck),
                 setRow("记录划词历史",
                        "每次划词翻译都保存到历史记录", recordHistoryCheck),
                 setRow("弹窗里同时显示原文", "", showOriginalCheck),
@@ -404,10 +440,17 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
                      + "辅助功能，添加「无感翻译」并允许。"),
             ]),
             settingsCard("翻译服务（API）", [
+                row("DeepSeek Key：", deepSeekKeyField),
+                hint("未添加 Key：下方朗读只显示系统语音，不出现 DeepSeek "
+                     + "引擎与音色。规则：朗读引擎与音色按已添加的 API 动态"
+                     + "出现。没添加的 API 不显示、不占位、不灰置；以后接入"
+                     + "其他支持语音的 API，添加其 Key 后自动出现对应引擎与"
+                     + "音色，无需改设置页结构。正式版以 Keychain 中是否存在"
+                     + "该 API 的 Key（或 AI 接口地址为该服务商时复用 AI Key）为准。"),
+                deepSeekHintLabel!,
                 row("主翻译引擎：", enginePopup),
                 hint("主引擎的结果显示在悬浮窗最上方；其他已填 Key 的引擎会并行"
-                     + "查询，结果对照显示在下方。朗读引擎与音色按已添加的 API "
-                     + "动态出现：没添加的 API 不显示、不占位、不灰置。"),
+                     + "查询，结果对照显示在下方。"),
                 setRow("Google 免费机翻", "无需 Key", googleCheck),
                 setRow("DeepL API", "", deepLCheck),
                 row("DeepL Key：", deepLKeyField),
@@ -428,23 +471,24 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
                      + "不变，输入新值才替换；点上方按钮才会向钥匙串请求读取。"),
             ]),
             settingsCard("朗读", [
+                speechEngineRow!,
+                setRow("系统音色（中文 / 英文）",
+                       "中英文分开选，可试听；更多音色在 系统设置 → "
+                       + "辅助功能 → 朗读内容 下载",
+                       controlGroup([chineseVoicePopup, chinesePreviewBtn,
+                                     englishVoicePopup, englishPreviewBtn])),
+                deepSeekVoiceRow!,
                 setRow("翻译完成后自动朗读译文",
                        "自动朗读单独统计，不冒充手动点击", autoSpeakCheck),
-                speechEngineRow!,
-                voiceRow("中文朗读音色：", chineseVoicePopup, chinesePreviewBtn),
-                voiceRow("英文朗读音色：", englishVoicePopup, englishPreviewBtn),
-                hint("系统音色来自 macOS 已安装的系统语音；更多音色在 系统设置 → "
-                     + "辅助功能 → 朗读内容 下载后回到这里选。"),
-                deepSeekVoiceRow!,
-                row("DeepSeek Key（添加后出现 DeepSeek 朗读）：",
-                    deepSeekKeyField),
-                deepSeekHintLabel!,
             ]),
             settingsCard("本地自动记忆", badge: "运行中 · 默认开", [
-                DesignSystem.bodyText(
+                DesignSystem.mutedTextLabel(
                     "基础记忆由本机代码按规则整理查询、朗读与纠错，离线可用、"
                     + "不依赖 AI、不联网、数据不离机。不开 AI 也有完整本地记忆；"
-                    + "AI 辅助只是可选的整理增强。"),
+                    + "AI 辅助只是可选的整理增强。采集开关关闭时不再写入新行为，"
+                    + "已有记忆保留。"),
+            ]),
+            settingsCard("记忆三开关（彼此独立）", [
                 setRow("记忆采集",
                        "决定翻译/朗读/纠错行为是否写入本地记忆。关闭：不再记录"
                        + "新行为，已有记忆保留，翻译照常发送与返回"
@@ -452,15 +496,68 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
                        memoryCollectSwitch),
                 setRow("记忆检索与应用",
                        "决定已有记忆是否被检索并用于选义、提示与导出。关闭："
-                       + "记忆仍保存在本地，但不参与翻译。",
+                       + "记忆仍保存在本地，但不参与翻译；导出 .md 只生成说明、"
+                       + "不导出词条。",
                        memoryRetrievalSwitch),
                 setRow("AI 辅助记忆",
-                       "规划中，尚未实现，默认关。关 AI 辅助 ≠ 关 AI 翻译；"
-                       + "关 AI 辅助 ≠ 关本地记忆。",
+                       "规划中 · 原型，尚未实现，默认关。开启须先看首次授权说明；"
+                       + "关闭立即停止新的 AI 分析、不删除已有记忆。"
+                       + "关 AI 辅助 ≠ 关 AI 翻译；关 AI 辅助 ≠ 关本地记忆。",
                        aiAssistSwitch),
-                hint("三开关彼此独立。删除数据在记忆页原位进行，点击弹确认弹窗。"),
+                hint("采集开 · 检索与应用开 · AI 辅助关（默认组合）"),
+                hint("• 采集开 + 检索开 + AI 关（默认）：本地自动记忆完整工作，"
+                     + "离线可用，无数据因记忆离机。"),
+                hint("• 采集开 + 检索开 + AI 开：本地照常；AI 按节奏整理并产出"
+                     + "待确认建议，确认后才生效。（AI 辅助规划中）"),
+                hint("• 采集关 + 检索开 + AI 关：只用已有记忆，不再学新东西。"),
+                hint("• 采集开 + 检索关 + AI 关：继续记录但不应用，适合排查"
+                     + "是不是记忆影响了译法。"),
+                hint("• 采集关 + 检索关 + AI 开：AI 无新输入、只能整理已有存量，"
+                     + "不会持续学习。（AI 辅助规划中）"),
+            ]),
+            settingsCard("AI 辅助记忆（独立区域）", badge: "规划中 · 原型",
+                         planned: true, [
+                setRow("模型状态",
+                       "规划中，尚未实现。尚未配置 AI 模型：开启前请先在上方"
+                       + "「翻译服务（API）」配置；未配置时基础（本地）记忆"
+                       + "照常工作，不受影响。已关闭 · 默认关。",
+                       aiAuthBtn),
+                hint("未开启。首次开启会逐项说明模型服务商、发送数据、是否离机、"
+                     + "费用、保存与生效、取消方式，确认后才开启。"),
+                hint("整理节奏：累积足够新行为、空闲时、手动「立即整理」或"
+                     + "纠错后达到阈值才整理，不会每次翻译都调用 AI。"),
+                aiOrganizeBtn,
+                DesignSystem.cardTitle("隐私与数据边界"),
+                hint("最小数据：只发送整理所需的最小摘要（词条、计数、语境标签、"
+                     + "已有译法）。不默认上传完整翻译历史、私人文本原文、"
+                     + "敏感 App 内容或整个记忆库；敏感 App 排除名单内的内容"
+                     + "不采集、不发送、不进入整理输入。凡数据离机，授权说明会"
+                     + "写明去向服务商；本地自动记忆不离机。"),
+                setRow("整理记录",
+                       "每次整理的时间、触发方式、发送数据类别、结果或失败原因"
+                       + "都可查看。（规划中）",
+                       aiLogBtn),
+                setRow("撤销 AI 授权",
+                       "立即停止后续 AI 分析；不删除已有记忆与待确认建议；"
+                       + "再次开启需重新走授权说明。单条建议可在记忆页拒绝/撤销。"
+                       + "（规划中）",
+                       aiRevokeBtn),
+            ]),
+            settingsCard("记忆与隐私（其他）", [
+                setRow("敏感 App 排除名单",
+                       "名单内 App 复制不触发、不发送、不写入任何持久化，"
+                       + "也不进入 AI 整理输入",
+                       manageExcludedBtn),
+                setRow("删除数据",
+                       "删词条 / 删历史 / 清空记忆。点击删除弹确认弹窗，确认才"
+                       + "执行，级联并同步 .md。关闭任一开关都不等于删除。",
+                       deleteDataBtn),
             ]),
             settingsCard("快捷键", hotkeyViews),
+            settingsCard("启动与行为", [
+                setRow("开机自启", "", launchCheck),
+                setRow("启动时自动检查更新", "", autoUpdateCheck),
+            ]),
         ]
 
         let saveBtn = NSButton(
@@ -476,7 +573,8 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
 
         let pageTitle = DesignSystem.pageHeader("设置", badge: "已实现")
         let pageDesc = DesignSystem.pageDescription(
-            "分组清晰、长说明自动换行；隐私开关彼此独立，关采集不等于不发送。"
+            "分组清晰、长说明自动换行；隐私开关彼此独立，关采集不等于不发送，"
+            + "文案如实说明。个性化相关设置在「AI 个性化」三页，这里只放功能与隐私。"
             + "开关与快捷键改完立即生效；Key、接口地址、模型需点右下按钮保存。")
 
         // 整页内滚：内距 30，卡片满宽伸缩，长说明换行不贴边
@@ -522,6 +620,50 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         }
         DesignSystem.preventIntrinsicStretch(stack)
         rootView = container
+    }
+
+    /// AI 辅助记忆规划中：只说明，不伪装已实现、不发请求
+    @objc private func showAIPlannedInfo() {
+        let alert = NSAlert()
+        alert.messageText = "AI 辅助记忆（规划中）"
+        alert.informativeText = "尚未实现，默认关。本地自动记忆照常工作、"
+            + "离线可用。开启前会逐项说明模型服务商、发送数据、是否离机、"
+            + "费用、保存与生效、取消方式，确认后才开启。"
+        alert.runModal()
+    }
+
+    /// 敏感 App 排除名单：查看当前名单并添加（真实写入，与记忆页同一名单）
+    @objc private func manageExcludedApps() {
+        let current = DataLayer.shared.memoryService?.settings.excludedApps
+            .sorted() ?? []
+        let alert = NSAlert()
+        alert.messageText = "敏感 App 排除名单"
+        alert.informativeText = current.isEmpty
+            ? "当前名单为空。输入要排除的 App bundle id 后点「添加排除」："
+              + "此后在该 App 中复制不自动翻译、不记录，并删除已记录的该 App 事件。"
+            : "已排除：\(current.joined(separator: ", "))\n"
+              + "输入新的 App bundle id 后点「添加排除」。"
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        field.placeholderString = "如 com.example.app"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "添加排除")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let app = field.stringValue
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !app.isEmpty else { return }
+        DispatchQueue.global(qos: .utility).async {
+            try? DataLayer.shared.memoryService?.addExcludedApp(app)
+        }
+    }
+
+    /// 删除数据：原位按钮点击弹确认弹窗（GuardedDeleteButton），
+    /// 确认后清空记忆并同步 .md；无锁、无连点解锁
+    private func deleteAllData() {
+        DispatchQueue.global(qos: .utility).async {
+            try? DataLayer.shared.memoryService?.deleteAllMemory()
+            _ = DataLayer.shared.exportMemoryMarkdown()
+        }
     }
 
     @objc private func toggleMemoryCollect() {
@@ -589,19 +731,21 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             resolvedDeepSeekKey: TranslateSettings.shared
                 .hasDeepSeekTTSKeyConfigured ? "configured" : "")
         let hasDeepSeek = providers.contains(.deepseek)
-        speechEngineRow?.isHidden = !hasDeepSeek
+        // 原型：朗读引擎行常驻（无 Key 时只有系统语音一项），
+        // DeepSeek 音色行添加 Key 后才出现
+        speechEngineRow?.isHidden = false
         deepSeekVoiceRow?.isHidden = !hasDeepSeek
-        deepSeekHintLabel?.isHidden = !hasDeepSeek
-        if hasDeepSeek {
-            let titles = providers.map(\.displayName)
-            if speechEnginePopup.itemTitles != titles {
-                let selected = TranslateSettings.shared.speechEngine
-                speechEnginePopup.removeAllItems()
-                speechEnginePopup.addItems(withTitles: titles)
-                speechEnginePopup.selectItem(
-                    at: selected == "deepseek" ? 1 : 0)
-            }
-        } else if TranslateSettings.shared.speechEngine == "deepseek" {
+        deepSeekHintLabel?.isHidden = false
+        let titles = hasDeepSeek
+            ? providers.map(\.displayName) : ["系统语音"]
+        if speechEnginePopup.itemTitles != titles {
+            let selected = TranslateSettings.shared.speechEngine
+            speechEnginePopup.removeAllItems()
+            speechEnginePopup.addItems(withTitles: titles)
+            speechEnginePopup.selectItem(
+                at: hasDeepSeek && selected == "deepseek" ? 1 : 0)
+        }
+        if !hasDeepSeek && TranslateSettings.shared.speechEngine == "deepseek" {
             TranslateSettings.shared.speechEngine = "system"
             speechEnginePopup.selectItem(at: 0)
         }
@@ -686,7 +830,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         if chineseVoiceIDs.indices.contains(zhIdx) { s.chineseVoiceID = chineseVoiceIDs[zhIdx] }
         let enIdx = englishVoicePopup.indexOfSelectedItem
         if englishVoiceIDs.indices.contains(enIdx) { s.englishVoiceID = englishVoiceIDs[enIdx] }
-        s.speechEngine = (speechEngineRow?.isHidden == false
+        s.speechEngine = (speechEnginePopup.numberOfItems > 1
             && speechEnginePopup.indexOfSelectedItem == 1)
             ? "deepseek" : "system"
         s.deepSeekVoice = deepSeekVoicePopup.indexOfSelectedItem == 1 ? "tide" : "stella"

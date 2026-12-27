@@ -66,6 +66,173 @@ enum DesignSystem {
     static func mutedTextLabel(_ text: String, size: CGFloat = 12.5) -> NSTextField {
         wrappingLabel(text, font: .systemFont(ofSize: size), color: mutedText)
     }
+
+    /// 原型 --green #30d158（开关开启色）
+    static var protoGreen: NSColor {
+        NSColor(red: 0.188, green: 0.820, blue: 0.345, alpha: 1)
+    }
+
+    /// 原型 .switch：44×26、开启绿 #30d158、关 card2 底+边框、白圆钮 20。
+    /// NSSwitch 是系统蓝且不可改色，与 demo 不一致，故自绘；
+    /// 接口与 NSSwitch 对齐（state/target/action/isEnabled），
+    /// 程序设 state 不触发 action，点击才触发。
+    final class ProtoSwitch: NSControl {
+        var state: NSControl.StateValue = .off {
+            didSet {
+                needsDisplay = true
+                setAccessibilityValue(state == .on ? 1 : 0)
+            }
+        }
+        override var isEnabled: Bool {
+            didSet { needsDisplay = true }
+        }
+        override var intrinsicContentSize: NSSize { NSSize(width: 44, height: 26) }
+        override var acceptsFirstResponder: Bool { isEnabled }
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            translatesAutoresizingMaskIntoConstraints = false
+            setContentHuggingPriority(.required, for: .horizontal)
+            setContentCompressionResistancePriority(.required, for: .horizontal)
+            setAccessibilityRole(.checkBox)
+            setAccessibilityValue(0)
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) 未实现") }
+        override func draw(_ dirtyRect: NSRect) {
+            let on = state == .on
+            let track = NSRect(x: 0.5, y: 0.5, width: 43, height: 25)
+            let path = NSBezierPath(roundedRect: track, xRadius: 12.5, yRadius: 12.5)
+            (on ? protoGreen : card2Background)
+                .withAlphaComponent(isEnabled ? 1 : 0.45).setFill()
+            path.fill()
+            if !on {
+                protoBorder.withAlphaComponent(isEnabled ? 1 : 0.45).setStroke()
+                path.lineWidth = 1
+                path.stroke()
+            }
+            // 原型钮：20 圆，关 left 2、开 left 20（相对内框），
+            // 换算到视图坐标 3 / 21，上下各 3
+            let knob = NSRect(x: on ? 21 : 3, y: 3, width: 20, height: 20)
+            NSColor.black.withAlphaComponent(0.18).setFill()
+            NSBezierPath(ovalIn: knob.offsetBy(dx: 0, dy: -1)).fill()
+            NSColor.white.withAlphaComponent(isEnabled ? 1 : 0.6).setFill()
+            NSBezierPath(ovalIn: knob).fill()
+            if window?.firstResponder === self {
+                accent.setStroke()
+                let ring = NSBezierPath(
+                    roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5),
+                    xRadius: 13, yRadius: 13)
+                ring.lineWidth = 2
+                ring.stroke()
+            }
+        }
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            needsDisplay = true
+        }
+        private func toggle() {
+            guard isEnabled else { return }
+            state = state == .on ? .off : .on
+            if let action { NSApp.sendAction(action, to: target, from: self) }
+        }
+        override func mouseDown(with event: NSEvent) { toggle() }
+        override func keyDown(with event: NSEvent) {
+            if event.keyCode == 49 || event.keyCode == 36 { toggle() }
+            else { super.keyDown(with: event) }
+        }
+        override func becomeFirstResponder() -> Bool {
+            needsDisplay = true
+            return super.becomeFirstResponder()
+        }
+        override func resignFirstResponder() -> Bool {
+            needsDisplay = true
+            return super.resignFirstResponder()
+        }
+    }
+
+    /// 原型 .set-row：左标题（13.5 半粗）+ 说明（12.5 muted，margin-top 2），
+    /// 右控件固定右列、与标题行顶对齐（padding 13、gap 14、底分隔线）。
+    /// 控件位置只由行宽决定，绝不跟说明文字长短跑（p2q 机主反馈根因：
+    /// 旧横向 stack 里文字区不伸缩，开关紧贴文字右侧）。
+    static func setRow(_ title: String, _ desc: String,
+                       _ control: NSView) -> NSView {
+        let t = truncatingLabel(
+            title, font: .systemFont(ofSize: 13.5, weight: .semibold),
+            color: protoText)
+        var texts: [NSView] = [t]
+        if !desc.isEmpty { texts.append(mutedTextLabel(desc)) }
+        let textStack = vStack(texts, spacing: 2)
+        control.translatesAutoresizingMaskIntoConstraints = false
+        let container = NSView()
+        container.identifier = NSUserInterfaceItemIdentifier("setRow")
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(textStack)
+        container.addSubview(control)
+        let divider = DynamicColorView()
+        divider.identifier = NSUserInterfaceItemIdentifier("setRowDivider")
+        divider.dynamicBackground = protoBorder
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(divider)
+        NSLayoutConstraint.activate([
+            textStack.topAnchor.constraint(
+                equalTo: container.topAnchor, constant: 13),
+            textStack.leadingAnchor.constraint(
+                equalTo: container.leadingAnchor),
+            // 文字区占满控件左侧全部宽度：说明只在左列内换行
+            textStack.trailingAnchor.constraint(
+                equalTo: control.leadingAnchor, constant: -14),
+            control.topAnchor.constraint(
+                equalTo: container.topAnchor, constant: 13),
+            control.trailingAnchor.constraint(
+                equalTo: container.trailingAnchor),
+            container.heightAnchor.constraint(
+                greaterThanOrEqualTo: textStack.heightAnchor, constant: 26),
+            container.heightAnchor.constraint(
+                greaterThanOrEqualTo: control.heightAnchor, constant: 26),
+            divider.leadingAnchor.constraint(
+                equalTo: container.leadingAnchor),
+            divider.trailingAnchor.constraint(
+                equalTo: container.trailingAnchor),
+            divider.bottomAnchor.constraint(
+                equalTo: container.bottomAnchor),
+            divider.heightAnchor.constraint(equalToConstant: 1),
+        ])
+        return container
+    }
+
+    /// 卡片内容堆叠：set-row 自带 13 上下 padding 与分隔线，
+    /// 行间不再叠加 stack spacing；普通视图（说明/字段行）上下各补 6；
+    /// 最后一行 set-row 去分隔线（原型 .set-row:last-child）。
+    static func cardStack(head: NSView, views: [NSView]) -> NSStackView {
+        let wrapped: [NSView] = views.map { view in
+            if view.identifier?.rawValue == "setRow" { return view }
+            let wrap = NSView()
+            wrap.translatesAutoresizingMaskIntoConstraints = false
+            view.translatesAutoresizingMaskIntoConstraints = false
+            wrap.addSubview(view)
+            NSLayoutConstraint.activate([
+                view.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 6),
+                view.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
+                view.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
+                view.bottomAnchor.constraint(
+                    equalTo: wrap.bottomAnchor, constant: -6),
+            ])
+            return wrap
+        }
+        if let last = wrapped.last(where: {
+            $0.identifier?.rawValue == "setRow" && !$0.isHidden
+        }) {
+            for sub in last.subviews
+            where sub.identifier?.rawValue == "setRowDivider" {
+                sub.isHidden = true
+            }
+        }
+        let stack = vStack([head] + wrapped, spacing: 0)
+        // 原型 .card h3 margin-bottom 12；无标题卡（关于 detail）不加
+        if head.identifier?.rawValue != "noHead" {
+            stack.setCustomSpacing(12, after: head)
+        }
+        return stack
+    }
     /// 原型 .btn / .btn.small / .btn.primary：13/12.5 半粗、9/7 圆角、card2 底
     static func protoButton(_ title: String, primary: Bool = false, small: Bool = false,
                             target: AnyObject?, action: Selector) -> NSButton {
@@ -74,7 +241,11 @@ enum DesignSystem {
         b.font = .systemFont(ofSize: small ? 12.5 : 13, weight: .semibold)
         if primary { b.bezelColor = accent; b.contentTintColor = .white }
         b.translatesAutoresizingMaskIntoConstraints = false
-        b.heightAnchor.constraint(equalToConstant: small ? 28 : 34).isActive = true
+        // 原型 .btn padding 8/16、.btn.small 5/11：给足最小宽高，
+        // 不让 NSButton 固有尺寸把按钮压得比 demo 小一圈
+        b.heightAnchor.constraint(greaterThanOrEqualToConstant: small ? 28 : 36).isActive = true
+        b.widthAnchor.constraint(
+            greaterThanOrEqualToConstant: small ? 64 : 92).isActive = true
         return b
     }
     static func chip(_ text: String, accentChip: Bool = false) -> NSTextField {
@@ -89,21 +260,39 @@ enum DesignSystem {
         c.heightAnchor.constraint(equalToConstant: 24).isActive = true
         return c
     }
-    /// 原型 .detail-row：左 13.5 半粗、右 12.5 muted、上下 9、底分隔线
+    /// 原型关于/身份 .set-row：左 13.5 半粗、右 12.5 muted 值，
+    /// padding 13、底分隔线（卡内最后一行由 cardStack 去线）
     static func detailRow(_ name: String, _ value: String) -> NSView {
         let l = truncatingLabel(name, font: .systemFont(ofSize: 13.5, weight: .semibold), color: protoText)
         let r = wrappingLabel(value, font: .systemFont(ofSize: 12.5), color: mutedText)
         r.alignment = .right
-        let row = NSStackView(views: [l, r]); row.orientation = .horizontal
-        row.alignment = .centerY; row.spacing = 12; row.distribution = .fill
-        row.translatesAutoresizingMaskIntoConstraints = false
-        let wrap = NSStackView(views: [row]); wrap.orientation = .vertical
-        wrap.spacing = 9; wrap.translatesAutoresizingMaskIntoConstraints = false
-        let line = NSBox(); line.boxType = .separator; line.translatesAutoresizingMaskIntoConstraints = false
-        wrap.addArrangedSubview(line)
-        row.widthAnchor.constraint(equalTo: wrap.widthAnchor).isActive = true
-        line.widthAnchor.constraint(equalTo: wrap.widthAnchor).isActive = true
-        return wrap
+        let container = NSView()
+        container.identifier = NSUserInterfaceItemIdentifier("setRow")
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(l)
+        container.addSubview(r)
+        let divider = DynamicColorView()
+        divider.identifier = NSUserInterfaceItemIdentifier("setRowDivider")
+        divider.dynamicBackground = protoBorder
+        divider.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(divider)
+        NSLayoutConstraint.activate([
+            l.topAnchor.constraint(equalTo: container.topAnchor, constant: 13),
+            l.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            l.trailingAnchor.constraint(
+                lessThanOrEqualTo: r.leadingAnchor, constant: -14),
+            r.topAnchor.constraint(equalTo: container.topAnchor, constant: 13),
+            r.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            container.heightAnchor.constraint(
+                greaterThanOrEqualTo: l.heightAnchor, constant: 26),
+            container.heightAnchor.constraint(
+                greaterThanOrEqualTo: r.heightAnchor, constant: 26),
+            divider.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            divider.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            divider.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            divider.heightAnchor.constraint(equalToConstant: 1),
+        ])
+        return container
     }
     /// 原型 .bar-row：名 110、轨 8 高 card2、填充 accent→teal、值 52 右对齐
     static func barRow(_ name: String, fraction: CGFloat, value: String) -> NSView {

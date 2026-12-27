@@ -35,8 +35,8 @@ private func protoCard(_ title: String, badge: String? = nil,
     headRow.alignment = .centerY
     headRow.spacing = 8
     headRow.translatesAutoresizingMaskIntoConstraints = false
-    let stack = DesignSystem.vStack([headRow] + views, spacing: 10)
-    return DesignSystem.card(stack)
+    return DesignSystem.card(
+        DesignSystem.cardStack(head: headRow, views: views))
 }
 
 /// 页面骨架：标题+描述固定，内容区独立滚动，内距 30，任意缩放自适应
@@ -111,7 +111,7 @@ private func pin(_ page: NSView, in host: NSView) {
 final class SoulPageView: NSView {
     private var prefs = SoulPreferences.default
     private var segs: [String: NSSegmentedControl] = [:]
-    private var switches: [String: NSSwitch] = [:]
+    private var switches: [String: DesignSystem.ProtoSwitch] = [:]
     private let previewLabel = wrappingLabel(
         "", font: .systemFont(ofSize: 13), color: DesignSystem.protoText)
     private let statusLabel = wrappingLabel(
@@ -164,11 +164,6 @@ final class SoulPageView: NSView {
     }
 
     private func segRow(_ item: (String, String, String, String, String)) -> NSView {
-        let title = DesignSystem.truncatingLabel(
-            item.1, font: .systemFont(ofSize: 13.5, weight: .semibold),
-            color: DesignSystem.protoText)
-        let hint = DesignSystem.mutedTextLabel(item.2)
-        let texts = DesignSystem.vStack([title, hint], spacing: 2)
         let seg = NSSegmentedControl(labels: [item.3, item.4],
                                      trackingMode: .selectOne,
                                      target: self, action: #selector(segChanged(_:)))
@@ -179,33 +174,18 @@ final class SoulPageView: NSView {
         seg.translatesAutoresizingMaskIntoConstraints = false
         seg.widthAnchor.constraint(greaterThanOrEqualToConstant: 220).isActive = true
         segs[item.0] = seg
-        let row = NSStackView(views: [texts, seg])
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 16
-        row.translatesAutoresizingMaskIntoConstraints = false
-        return row
+        // 与设置页同一 set-row 骨架：控件固定右列、与标题顶对齐
+        return DesignSystem.setRow(item.1, item.2, seg)
     }
 
     private func switchRow(_ item: (String, String, String)) -> NSView {
-        let title = DesignSystem.truncatingLabel(
-            item.1, font: .systemFont(ofSize: 13.5, weight: .semibold),
-            color: DesignSystem.protoText)
-        let hint = DesignSystem.mutedTextLabel(item.2)
-        let texts = DesignSystem.vStack([title, hint], spacing: 2)
-        let sw = NSSwitch()
+        let sw = DesignSystem.ProtoSwitch()
         sw.identifier = NSUserInterfaceItemIdentifier(item.0)
         sw.state = prefs.value(for: item.0) ? .on : .off
         sw.target = self
         sw.action = #selector(switchChanged(_:))
-        sw.translatesAutoresizingMaskIntoConstraints = false
         switches[item.0] = sw
-        let row = NSStackView(views: [texts, sw])
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 16
-        row.translatesAutoresizingMaskIntoConstraints = false
-        return row
+        return DesignSystem.setRow(item.1, item.2, sw)
     }
 
     private func build() {
@@ -284,7 +264,7 @@ final class SoulPageView: NSView {
         save()
     }
 
-    @objc private func switchChanged(_ sender: NSSwitch) {
+    @objc private func switchChanged(_ sender: DesignSystem.ProtoSwitch) {
         guard let field = sender.identifier?.rawValue else { return }
         prefs.setValue(sender.state == .on, for: field)
         save()
@@ -678,22 +658,25 @@ final class FeaturePageView: NSView {
                        DesignSystem.grid2(mutex, modes)])
     }
 
-    // 关于页：hero 居中 + 检查更新/GitHub + detailRow 卡
+    // 关于页（原型 demo 数值，p2q）：hero padding-top 36、logo 96
+    // margin-bottom 16、标题 26、版本 margin-top 6、说明限宽 460
+    // margin-top 14、按钮 margin-top 20 gap 8、detail 卡限宽 560
+    // margin-top 26 居中。删除锁行不加（机主已废除锁）。
+    // 居中全部用 centerX 约束钉死，不用 spacer stack（旧写法 spacer
+    // 不等宽，detail 卡右偏）。
     private func buildAbout() {
         let iconView = NSImageView(image: NSApp.applicationIconImage)
         iconView.imageScaling = .scaleProportionallyUpOrDown
         iconView.translatesAutoresizingMaskIntoConstraints = false
-        iconView.widthAnchor.constraint(equalToConstant: 96).isActive = true
-        iconView.heightAnchor.constraint(equalToConstant: 96).isActive = true
         let name = DesignSystem.truncatingLabel(
             "无感翻译 Wuglow",
-            font: .systemFont(ofSize: 22, weight: .bold),
+            font: .systemFont(ofSize: 26, weight: .bold),
             color: DesignSystem.protoText)
         name.alignment = .center
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"]
             as? String ?? "未知"
         let ver = DesignSystem.mutedTextLabel(
-            "版本 \(v)（开发版 · 开发包 2.3.0-p2o）· Personal AI Translation Assistant",
+            "版本 \(v)（开发版 · 开发包 2.3.0-p2q）· Personal AI Translation Assistant",
             size: 13.5)
         ver.alignment = .center
         let desc = DesignSystem.mutedTextLabel(
@@ -705,39 +688,89 @@ final class FeaturePageView: NSView {
             action: #selector(checkUpdates))
         let github = DesignSystem.protoButton(
             "GitHub", target: self, action: #selector(openGitHub))
+        for b in [update, github] {
+            b.widthAnchor.constraint(
+                greaterThanOrEqualToConstant: 118).isActive = true
+            b.heightAnchor.constraint(equalToConstant: 38).isActive = true
+            b.font = .systemFont(ofSize: 13.5, weight: .semibold)
+        }
         let btns = NSStackView(views: [update, github])
         btns.orientation = .horizontal
-        btns.spacing = 10
+        btns.alignment = .centerY
+        btns.spacing = 8
         btns.translatesAutoresizingMaskIntoConstraints = false
-        let hero = NSStackView(views: [iconView, name, ver, desc, btns])
-        hero.orientation = .vertical
-        hero.alignment = .centerX
-        hero.spacing = 10
-        hero.translatesAutoresizingMaskIntoConstraints = false
-        desc.widthAnchor.constraint(lessThanOrEqualToConstant: 640).isActive = true
 
         let bundleID = Bundle.main.bundleIdentifier ?? "com.pudding.wuganfanyi"
-        let info = DesignSystem.card(DesignSystem.vStack([
-            DesignSystem.detailRow("Bundle ID", "\(bundleID)（改名不变）"),
-            DesignSystem.detailRow("数据位置",
-                                   "~/Library/Application Support/无感翻译/"),
-            DesignSystem.detailRow("开源协议", "MIT"),
-        ], spacing: 0))
+        let infoHead = NSView()
+        infoHead.identifier = NSUserInterfaceItemIdentifier("noHead")
+        infoHead.translatesAutoresizingMaskIntoConstraints = false
+        infoHead.heightAnchor.constraint(equalToConstant: 0).isActive = true
+        let info = DesignSystem.card(DesignSystem.cardStack(
+            head: infoHead, views: [
+                DesignSystem.detailRow("Bundle ID", "\(bundleID)（改名不变）"),
+                DesignSystem.detailRow("数据位置",
+                                       "~/Library/Application Support/无感翻译/"),
+                DesignSystem.detailRow("开源协议", "MIT"),
+            ]))
         let perm = DesignSystem.protoButton(
             "检查辅助功能权限", target: self, action: #selector(checkPermission))
-        // 原型关于页：无页头标题，hero 居中，detail 卡居中限宽 560
-        info.widthAnchor.constraint(equalToConstant: 560).isActive = true
-        let infoWrap = NSStackView(views: [NSView(), info, NSView()])
-        infoWrap.orientation = .horizontal
-        infoWrap.translatesAutoresizingMaskIntoConstraints = false
-        let permWrap = NSStackView(views: [NSView(), perm, NSView()])
-        permWrap.orientation = .horizontal
-        permWrap.translatesAutoresizingMaskIntoConstraints = false
-        let body = NSStackView(views: [hero, infoWrap, permWrap, statusLabel])
-        body.orientation = .vertical
-        body.alignment = .centerX
-        body.spacing = 22
+        statusLabel.alignment = .center
+
+        let body = NSView()
         body.translatesAutoresizingMaskIntoConstraints = false
+        for view in [iconView, name, ver, desc, btns, info, perm,
+                     statusLabel] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            body.addSubview(view)
+        }
+        let infoWidth = info.widthAnchor.constraint(equalToConstant: 560)
+        infoWidth.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            iconView.topAnchor.constraint(equalTo: body.topAnchor, constant: 36),
+            iconView.centerXAnchor.constraint(equalTo: body.centerXAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 96),
+            iconView.heightAnchor.constraint(equalToConstant: 96),
+            name.topAnchor.constraint(
+                equalTo: iconView.bottomAnchor, constant: 16),
+            name.centerXAnchor.constraint(equalTo: body.centerXAnchor),
+            name.leadingAnchor.constraint(
+                greaterThanOrEqualTo: body.leadingAnchor),
+            name.trailingAnchor.constraint(
+                lessThanOrEqualTo: body.trailingAnchor),
+            ver.topAnchor.constraint(equalTo: name.bottomAnchor, constant: 6),
+            ver.centerXAnchor.constraint(equalTo: body.centerXAnchor),
+            ver.leadingAnchor.constraint(
+                greaterThanOrEqualTo: body.leadingAnchor),
+            ver.trailingAnchor.constraint(
+                lessThanOrEqualTo: body.trailingAnchor),
+            desc.topAnchor.constraint(equalTo: ver.bottomAnchor, constant: 14),
+            desc.centerXAnchor.constraint(equalTo: body.centerXAnchor),
+            desc.widthAnchor.constraint(lessThanOrEqualToConstant: 460),
+            desc.leadingAnchor.constraint(
+                greaterThanOrEqualTo: body.leadingAnchor),
+            desc.trailingAnchor.constraint(
+                lessThanOrEqualTo: body.trailingAnchor),
+            btns.topAnchor.constraint(equalTo: desc.bottomAnchor, constant: 20),
+            btns.centerXAnchor.constraint(equalTo: body.centerXAnchor),
+            info.topAnchor.constraint(equalTo: btns.bottomAnchor, constant: 26),
+            info.centerXAnchor.constraint(equalTo: body.centerXAnchor),
+            infoWidth,
+            info.leadingAnchor.constraint(
+                greaterThanOrEqualTo: body.leadingAnchor),
+            info.trailingAnchor.constraint(
+                lessThanOrEqualTo: body.trailingAnchor),
+            perm.topAnchor.constraint(equalTo: info.bottomAnchor, constant: 16),
+            perm.centerXAnchor.constraint(equalTo: body.centerXAnchor),
+            statusLabel.topAnchor.constraint(
+                equalTo: perm.bottomAnchor, constant: 10),
+            statusLabel.centerXAnchor.constraint(equalTo: body.centerXAnchor),
+            statusLabel.leadingAnchor.constraint(
+                greaterThanOrEqualTo: body.leadingAnchor),
+            statusLabel.trailingAnchor.constraint(
+                lessThanOrEqualTo: body.trailingAnchor),
+            body.bottomAnchor.constraint(
+                equalTo: statusLabel.bottomAnchor),
+        ])
         let scroll = NSScrollView()
         DesignSystem.configureScrollView(scroll, bottomInset: 24)
         scroll.drawsBackground = false
@@ -753,12 +786,16 @@ final class FeaturePageView: NSView {
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            body.topAnchor.constraint(equalTo: doc.topAnchor, constant: 48),
+            body.topAnchor.constraint(equalTo: doc.topAnchor),
             body.leadingAnchor.constraint(equalTo: doc.leadingAnchor, constant: 30),
             body.trailingAnchor.constraint(equalTo: doc.trailingAnchor, constant: -30),
-            body.bottomAnchor.constraint(equalTo: doc.bottomAnchor, constant: -24),
+            body.bottomAnchor.constraint(
+                lessThanOrEqualTo: doc.bottomAnchor, constant: -24),
+            doc.heightAnchor.constraint(
+                greaterThanOrEqualTo: body.heightAnchor, constant: 24),
             doc.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
-            doc.heightAnchor.constraint(greaterThanOrEqualTo: scroll.contentView.heightAnchor),
+            doc.heightAnchor.constraint(
+                greaterThanOrEqualTo: scroll.contentView.heightAnchor),
         ])
     }
 
