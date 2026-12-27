@@ -4,6 +4,23 @@ import AppKit
 /// （32 粗数字+标签+绿说明+查看›，可点下钻）+ 按入口/语言方向
 /// grid2 barRow（真实数据）+ 听过的词 chips + 二级明细（内滚）。
 /// 只陈述行为事实，不推断掌握程度；与记忆页职责分离。
+/// 下钻表行：底色与卡片同色系（偶行 --card / 奇行 --card2），
+/// 选中 accent 浅底；不用系统交替色（深色下刷出黑带与卡片不一致）。
+private final class DrilldownRowView: NSTableRowView {
+    var isOddRow = false
+    override var isEmphasized: Bool { get { false } set {} }
+    override func drawBackground(in dirtyRect: NSRect) {
+        let color = isSelected
+            ? DesignSystem.accent.withAlphaComponent(0.22)
+            : (isOddRow ? DesignSystem.card2Background
+                        : DesignSystem.cardBackground)
+        color.setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 0, dy: 1),
+                     xRadius: 6, yRadius: 6).fill()
+    }
+    override func drawSelection(in dirtyRect: NSRect) { drawBackground(in: dirtyRect) }
+}
+
 final class StatisticsWindowController: NSWindowController,
     NSTableViewDataSource, NSTableViewDelegate {
     private let ranges: [StatisticsRange] = [.today, .week, .month, .all]
@@ -143,11 +160,21 @@ final class StatisticsWindowController: NSWindowController,
         drilldownTable.dataSource = self
         drilldownTable.delegate = self
         DesignSystem.configureTable(drilldownTable)
-        drilldownTable.usesAlternatingRowBackgroundColors = true
-        drilldownTable.rowHeight = 24
+        // 表/滚动区透明，透出卡片 --card 底；系统表底+交替色在深色下
+        // 是近黑带，与卡片不一致（机主 p2v 截图黄框）。
+        drilldownTable.usesAlternatingRowBackgroundColors = false
+        drilldownTable.backgroundColor = .clear
+        drilldownTable.gridStyleMask = []
+        drilldownTable.intercellSpacing = NSSize(width: 0, height: 0)
+        drilldownTable.headerView = nil
+        drilldownTable.rowHeight = 28
         let tableScroll = NSScrollView()
         tableScroll.documentView = drilldownTable
-        DesignSystem.configureScrollView(tableScroll, bottomInset: 20)
+        DesignSystem.configureScrollView(tableScroll, bottomInset: 0)
+        tableScroll.drawsBackground = false
+        tableScroll.backgroundColor = .clear
+        tableScroll.contentView.backgroundColor = .clear
+        tableScroll.borderType = .noBorder
         tableScroll.translatesAutoresizingMaskIntoConstraints = false
         // 内表不截滚轮：高度随行数（上限 12 行），页面滚动统一走外层
         // （p2q 标注：黄线以上滚轮滑不动）
@@ -187,8 +214,20 @@ final class StatisticsWindowController: NSWindowController,
         let segRow = NSStackView(views: [rangeControl, NSView()])
         segRow.orientation = .horizontal
         segRow.translatesAutoresizingMaskIntoConstraints = false
+        let headerText = DesignSystem.truncatingLabel(
+            "内容", font: .systemFont(ofSize: 11.5, weight: .semibold),
+            color: DesignSystem.mutedText)
+        let headerDetail = DesignSystem.truncatingLabel(
+            "明细", font: .systemFont(ofSize: 11.5, weight: .semibold),
+            color: DesignSystem.mutedText)
+        headerDetail.alignment = .right
+        let headerRow = NSStackView(views: [headerText, headerDetail])
+        headerRow.orientation = .horizontal
+        headerRow.spacing = 12
+        headerRow.translatesAutoresizingMaskIntoConstraints = false
+        headerText.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let drillCard = DesignSystem.card(DesignSystem.vStack(
-            [drilldownTitleLabel, tableScroll, emptyLabel,
+            [drilldownTitleLabel, headerRow, tableScroll, emptyLabel,
              drilldownNoteLabel], spacing: 10))
         let stack = NSStackView(views: [
             title, desc, segRow, cardRow, drillCard, distributionStack,
@@ -391,7 +430,9 @@ final class StatisticsWindowController: NSWindowController,
         drilldownNoteLabel.stringValue = kind.sourceNote
         drilldownRows = rows
         drilldownTable.reloadData()
-        drillTableHeight?.constant = CGFloat(min(max(drilldownRows.count, 1), 12)) * 24 + 28
+        drillTableHeight?.constant = CGFloat(min(max(drilldownRows.count, 1), 12)) * 28
+        (drilldownTable.enclosingScrollView)?.hasVerticalScroller =
+            drilldownRows.count > 12
         emptyLabel.stringValue = kind.emptyText
         emptyLabel.isHidden = !rows.isEmpty
 
@@ -415,6 +456,12 @@ final class StatisticsWindowController: NSWindowController,
         drilldownNoteLabel.stringValue = "完整内容：\(item.text)\n\(item.detail)"
     }
     func numberOfRows(in tableView: NSTableView) -> Int { drilldownRows.count }
+    func tableView(_ tableView: NSTableView,
+                   rowViewForRow row: Int) -> NSTableRowView? {
+        let view = DrilldownRowView()
+        view.isOddRow = row % 2 == 1
+        return view
+    }
 
     func tableView(_ tableView: NSTableView,
                    viewFor tableColumn: NSTableColumn?,
