@@ -75,12 +75,22 @@ private func scrollingPage(title: NSView, desc: String,
         body.topAnchor.constraint(equalTo: doc.topAnchor),
         body.leadingAnchor.constraint(equalTo: doc.leadingAnchor, constant: 30),
         body.trailingAnchor.constraint(equalTo: doc.trailingAnchor, constant: -30),
-        body.bottomAnchor.constraint(equalTo: doc.bottomAnchor, constant: -24),
+        // p2o：body 高度只由内容决定，绝不等于 doc 高度。旧写法
+        // body.bottom == doc.bottom 且 doc >= 视口，内容矮于视口时
+        // stack 被迫拉高，NSStackView 把多余高度塞给某个 arranged
+        // view（截图页演示区被撑、按钮/grid 与演示重叠，切页反复
+        // 重建后帧更乱）。doc 改为 >= body+24 保证可滚动范围。
+        body.bottomAnchor.constraint(lessThanOrEqualTo: doc.bottomAnchor, constant: -24),
+        doc.heightAnchor.constraint(greaterThanOrEqualTo: body.heightAnchor, constant: 24),
         doc.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
         doc.heightAnchor.constraint(greaterThanOrEqualTo: scroll.contentView.heightAnchor),
     ])
+    body.distribution = .fill
     for view in body.arrangedSubviews {
         view.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true
+        // 纵向不许被 stack 拉伸/压缩：每块高度 = 自身内容高度
+        view.setContentHuggingPriority(.required, for: .vertical)
+        view.setContentCompressionResistancePriority(.required, for: .vertical)
     }
     DesignSystem.preventIntrinsicStretch(body)
     return container
@@ -423,10 +433,10 @@ final class IdentityPageView: NSView {
 
 /// 截图演示渐变区：蓝→青渐变 + 选框 + 结果胶囊（纯演示，不截屏）
 private final class GradientDemoView: NSView {
+    private let grad = CAGradientLayer()
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        let grad = CAGradientLayer()
         grad.colors = [
             NSColor(red: 0.05, green: 0.35, blue: 0.75, alpha: 1).cgColor,
             NSColor(red: 0.10, green: 0.75, blue: 0.70, alpha: 1).cgColor,
@@ -434,10 +444,17 @@ private final class GradientDemoView: NSView {
         grad.startPoint = CGPoint(x: 0, y: 1)
         grad.endPoint = CGPoint(x: 1, y: 0)
         grad.cornerRadius = 14
-        layer = grad
+        // p2o：渐变作 sublayer，不替换 root layer。旧写法 layer = grad
+        // 后在 layout 里改 root layer frame，AppKit 在换父视图/切页时
+        // 会重置 root layer 几何，渐变绘制位置与 view frame 脱节，
+        // 看起来按钮/grid 压在演示区上。
+        layer?.cornerRadius = 14
         layer?.masksToBounds = true
+        layer?.addSublayer(grad)
         translatesAutoresizingMaskIntoConstraints = false
         heightAnchor.constraint(equalToConstant: 340).isActive = true
+        setContentHuggingPriority(.required, for: .vertical)
+        setContentCompressionResistancePriority(.required, for: .vertical)
 
         func demoLabel(_ text: String, size: CGFloat,
                        weight: NSFont.Weight = .regular) -> NSTextField {
@@ -488,7 +505,7 @@ private final class GradientDemoView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) 未实现") }
     override func layout() {
         super.layout()
-        layer?.frame = bounds
+        grad.frame = bounds
     }
 }
 
@@ -525,8 +542,13 @@ final class FeaturePageView: NSView {
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let row = NSStackView(views: buttons + [spacer])
         row.orientation = .horizontal
+        row.alignment = .centerY
         row.spacing = 10
         row.translatesAutoresizingMaskIntoConstraints = false
+        // p2o：按钮行独立定高，永远在演示区下方占自己一行，不重叠
+        row.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        row.setContentHuggingPriority(.required, for: .vertical)
+        row.setContentCompressionResistancePriority(.required, for: .vertical)
         return row
     }
 
@@ -671,7 +693,7 @@ final class FeaturePageView: NSView {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"]
             as? String ?? "未知"
         let ver = DesignSystem.mutedTextLabel(
-            "版本 \(v)（开发版 · 开发包 2.3.0-p2n）· Personal AI Translation Assistant",
+            "版本 \(v)（开发版 · 开发包 2.3.0-p2o）· Personal AI Translation Assistant",
             size: 13.5)
         ver.alignment = .center
         let desc = DesignSystem.mutedTextLabel(
