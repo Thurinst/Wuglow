@@ -12,6 +12,11 @@ private final class HotkeyRecordButton: NSButton {
         target = self
         self.action = #selector(startRecording)
         bezelStyle = .rounded
+        font = .systemFont(ofSize: 13, weight: .semibold)
+        translatesAutoresizingMaskIntoConstraints = false
+        widthAnchor.constraint(equalToConstant: 140).isActive = true
+        heightAnchor.constraint(equalToConstant: 30).isActive = true
+        setContentHuggingPriority(.required, for: .horizontal)
         updateTitle()
     }
 
@@ -211,7 +216,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             stack.topAnchor.constraint(equalTo: doc.topAnchor, constant: 18),
             stack.leadingAnchor.constraint(equalTo: doc.leadingAnchor, constant: 24),
             stack.trailingAnchor.constraint(equalTo: doc.trailingAnchor, constant: -24),
-            stack.bottomAnchor.constraint(equalTo: doc.bottomAnchor, constant: -24),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: doc.bottomAnchor, constant: -24),
             doc.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
             doc.heightAnchor.constraint(greaterThanOrEqualTo: scroll.contentView.heightAnchor),
         ])
@@ -406,7 +411,16 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         let deleteDataBtn = GuardedDeleteButton(title: "删除…")
         deleteDataBtn.onConfirm = { [weak self] in self?.deleteAllData() }
         let cards: [NSView] = [
-            settingsCard("划词触发", [
+            // 通用归一起：开机自启/自动更新/状态栏名称（p2q 机主：开关分类、
+            // 开机启动不要沉底）
+            settingsCard("通用", [
+                setRow("开机自启", "", launchCheck),
+                setRow("启动时自动检查更新", "", autoUpdateCheck),
+                setRow("在状态栏显示名称",
+                       "图标旁显示「无感翻译」；状态栏菜单里也可勾选，两处同步",
+                       statusBarNameCheck),
+            ]),
+            settingsCard("划词触发 · 触发方式", [
                 setRow("划词翻译总开关",
                        "关掉则拖拽和双击选中都不翻译", autoCheck),
                 setRow("拖拽划词选中时翻译",
@@ -420,12 +434,11 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
                        + "排除名单内的 App 中复制不自动翻译；来源靠前台 App "
                        + "近似判断，快速切窗可能误判。",
                        clipboardWatchCheck),
-                setRow("在状态栏显示名称",
-                       "图标旁显示「无感翻译」；状态栏菜单里也可勾选，两处同步",
-                       statusBarNameCheck),
                 setRow("点击「译」图标才翻译",
                        "划词后只显示小「译」图标，点一下才翻译；关掉则划词自动弹翻译",
                        popButtonCheck),
+            ]),
+            settingsCard("划词触发 · 弹窗与历史", [
                 setRow("记录划词历史",
                        "每次划词翻译都保存到历史记录", recordHistoryCheck),
                 setRow("弹窗里同时显示原文", "", showOriginalCheck),
@@ -554,10 +567,6 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
                        deleteDataBtn),
             ]),
             settingsCard("快捷键", hotkeyViews),
-            settingsCard("启动与行为", [
-                setRow("开机自启", "", launchCheck),
-                setRow("启动时自动检查更新", "", autoUpdateCheck),
-            ]),
         ]
 
         let saveBtn = NSButton(
@@ -610,7 +619,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             stack.topAnchor.constraint(equalTo: doc.topAnchor, constant: 26),
             stack.leadingAnchor.constraint(equalTo: doc.leadingAnchor, constant: 30),
             stack.trailingAnchor.constraint(equalTo: doc.trailingAnchor, constant: -30),
-            stack.bottomAnchor.constraint(equalTo: doc.bottomAnchor, constant: -24),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: doc.bottomAnchor, constant: -24),
             doc.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
             doc.heightAnchor.constraint(
                 greaterThanOrEqualTo: scroll.contentView.heightAnchor),

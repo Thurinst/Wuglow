@@ -267,7 +267,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     private var settingsWC: SettingsWindowController?
     // 侧边栏壳（UI 重构）：导航 + 页面容器，翻译页为原历史+工作台
     private var currentPage: SidebarPage = .translate
-    private var pageContainer = NSView()
+    private var pageContainer = DesignSystem.DynamicColorView()
     private var translatePage = DesignSystem.DynamicColorView()
     private var navButtons: [SidebarPage: NavButton] = [:]
     private var navGroupRows: [NSView] = []
@@ -882,7 +882,6 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
                 : "\(hint.term) → \(hint.translation)"
             let chip = DesignSystem.chip(text, accentChip: index == 0)
             chip.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            chip.lineBreakMode = .byTruncatingTail
             chipsStack.addArrangedSubview(chip)
         }
         chipsStack.isHidden = hints.isEmpty
@@ -950,6 +949,17 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         // 求解器不得拿导航宽度找补（p2k 点记忆页导航变窄且不恢复）。
         nav.setContentCompressionResistancePriority(.required, for: .horizontal)
         nav.setContentHuggingPriority(.required, for: .horizontal)
+        // 内容区底 = 原型 --window（深 #1e2026/浅 #f6f6f8），
+        // 不是系统窗口灰（p2q 深色背景变灰根因：pageContainer 无底色）
+        pageContainer.wantsLayer = true
+        pageContainer.dynamicBackground = DesignSystem.windowBackground
+        window?.backgroundColor = DesignSystem.windowBackground
+        NotificationCenter.default.addObserver(
+            forName: Notification.Name("wuglow.showPage"), object: nil,
+            queue: .main) { [weak self] note in
+            if let raw = note.object as? String,
+               let page = SidebarPage(rawValue: raw) { self?.showPage(page) }
+        }
         pageContainer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         pageContainer.setContentHuggingPriority(.defaultLow, for: .horizontal)
 

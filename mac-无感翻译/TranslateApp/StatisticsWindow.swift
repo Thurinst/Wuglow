@@ -20,6 +20,7 @@ final class StatisticsWindowController: NSWindowController,
     private var metricNumbers: [StatisticsDrilldown: NSTextField] = [:]
     private var metricCards: [StatisticsDrilldown: DesignSystem.DynamicColorView] = [:]
     private var drilldownRows: [DrilldownRow] = []
+    private var drillTableHeight: NSLayoutConstraint?
     private var selectedDrilldown: StatisticsDrilldown = .translations
     private var changeObserver: NSObjectProtocol?
     private var reloadGeneration = 0
@@ -148,7 +149,11 @@ final class StatisticsWindowController: NSWindowController,
         tableScroll.documentView = drilldownTable
         DesignSystem.configureScrollView(tableScroll, bottomInset: 20)
         tableScroll.translatesAutoresizingMaskIntoConstraints = false
-        tableScroll.heightAnchor.constraint(equalToConstant: 220).isActive = true
+        // 内表不截滚轮：高度随行数（上限 12 行），页面滚动统一走外层
+        // （p2q 标注：黄线以上滚轮滑不动）
+        tableScroll.hasVerticalScroller = false
+        drillTableHeight = tableScroll.heightAnchor.constraint(equalToConstant: 220)
+        drillTableHeight?.isActive = true
         tableScroll.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         emptyLabel.font = DesignSystem.emptySubtitleFont
@@ -220,7 +225,7 @@ final class StatisticsWindowController: NSWindowController,
             stack.topAnchor.constraint(equalTo: doc.topAnchor, constant: 26),
             stack.leadingAnchor.constraint(equalTo: doc.leadingAnchor, constant: 30),
             stack.trailingAnchor.constraint(equalTo: doc.trailingAnchor, constant: -30),
-            stack.bottomAnchor.constraint(equalTo: doc.bottomAnchor, constant: -24),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: doc.bottomAnchor, constant: -24),
             doc.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
             doc.heightAnchor.constraint(greaterThanOrEqualTo: scroll.contentView.heightAnchor),
         ])
@@ -386,6 +391,7 @@ final class StatisticsWindowController: NSWindowController,
         drilldownNoteLabel.stringValue = kind.sourceNote
         drilldownRows = rows
         drilldownTable.reloadData()
+        drillTableHeight?.constant = CGFloat(min(max(drilldownRows.count, 1), 12)) * 24 + 28
         emptyLabel.stringValue = kind.emptyText
         emptyLabel.isHidden = !rows.isEmpty
 

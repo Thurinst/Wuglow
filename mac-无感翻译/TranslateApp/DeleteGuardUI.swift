@@ -26,6 +26,8 @@ final class GuardedDeleteButton: NSButton {
         toolTip = title
         imageHugsTitle = true
         translatesAutoresizingMaskIntoConstraints = false
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
         if compact {
             heightAnchor.constraint(greaterThanOrEqualToConstant: 46).isActive = true
         }

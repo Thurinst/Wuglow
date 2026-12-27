@@ -336,6 +336,24 @@ final class IdentityPageView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) 未实现") }
 
+    private func identityNavRow() -> NSView {
+        let a = DesignSystem.protoButton("去调灵魂 ›", small: true,
+            target: self, action: #selector(goSoul))
+        let b = DesignSystem.protoButton("去看记忆 ›", small: true,
+            target: self, action: #selector(goMemory))
+        let row = NSStackView(views: [a, b, NSView()])
+        row.orientation = .horizontal; row.spacing = 10
+        row.translatesAutoresizingMaskIntoConstraints = false
+        return row
+    }
+    @objc private func goSoul() {
+        NotificationCenter.default.post(
+            name: Notification.Name("wuglow.showPage"), object: "soul")
+    }
+    @objc private func goMemory() {
+        NotificationCenter.default.post(
+            name: Notification.Name("wuglow.showPage"), object: "memory")
+    }
     private func build() {
         let iconView = NSImageView(image: NSApp.applicationIconImage)
         iconView.imageScaling = .scaleProportionallyUpOrDown
@@ -374,17 +392,20 @@ final class IdentityPageView: NSView {
             DesignSystem.detailRow("不是黑箱", "推断标注推断，不冒充事实"),
         ])
         let grid = DesignSystem.grid2(isCard, notCard)
+        func lockRow(_ t: String, _ d: String) -> NSView {
+            DesignSystem.setRow(t, d, DesignSystem.badge("锁定", readonly: true))
+        }
         let linesCard = protoCard("不可改写的底线", badge: "只读", [
-            DesignSystem.detailRow("系统安全优先于翻译",
-                                   "Esc / 右键 / 超时随时退出，弹窗与遮罩永不叠加困住用户 · 锁定"),
-            DesignSystem.detailRow("推断不冒充事实",
-                                   "标注来源与可信度，确认前不压过词典首义 · 锁定"),
-            DesignSystem.detailRow("记忆属于用户",
-                                   "可查看依据、可修改、可拒绝、可删除 · 锁定"),
-            DesignSystem.detailRow("敏感内容不落盘",
-                                   "敏感 App 名单内复制不触发、不发送、不写入 · 锁定"),
-            DesignSystem.detailRow("统计不编造",
-                                   "只记真实事件，自动朗读与手动点击分开 · 锁定"),
+            lockRow("系统安全优先于翻译",
+                    "Esc / 右键 / 超时随时退出，弹窗与遮罩永不叠加困住用户"),
+            lockRow("推断不冒充事实",
+                    "系统猜的必须标注来源与可信度，确认前不压过词典首义"),
+            lockRow("记忆属于用户",
+                    "可查看依据、可修改、可拒绝、可删除；删除级联并同步 .md"),
+            lockRow("敏感内容不落盘",
+                    "敏感 App 名单内复制不触发、不发送、不写入任何持久化"),
+            lockRow("统计不编造",
+                    "只记真实事件；自动朗读与手动点击分开，失败不计数"),
         ])
         let bundleID = Bundle.main.bundleIdentifier ?? "com.pudding.wuganfanyi"
         let infoCard = protoCard("身份信息", [
@@ -394,11 +415,12 @@ final class IdentityPageView: NSView {
             DesignSystem.detailRow("Bundle ID", "\(bundleID)（改名不变）"),
             DesignSystem.detailRow("数据位置",
                                    "~/Library/Application Support/无感翻译/"),
-        ])
-        let body = NSStackView(views: [hero, grid, linesCard, infoCard,
             DesignSystem.mutedTextLabel(
                 "想调整说话方式去「Wuglow 的灵魂」；想管理它记住的事去「我的记忆」。"
-                + "这一页没有编辑按钮，是故意的。")])
+                + "这一页没有编辑按钮，是故意的。"),
+            identityNavRow(),
+        ])
+        let body = NSStackView(views: [hero, grid, linesCard, infoCard])
         let page = scrollingPage(
             title: pageTitle(SidebarPage.identity.title, badge: "只读",
                              readonly: true),
@@ -454,16 +476,25 @@ private final class GradientDemoView: NSView {
         sel.translatesAutoresizingMaskIntoConstraints = false
         let line1 = demoLabel("Brake fluid level: LOW", size: 17, weight: .semibold)
         let line2 = demoLabel("Please service soon", size: 14)
-        let capsule = NSTextField(
-            labelWithString: "  制动液液位：低，请尽快保养 · 本地识别  ")
-        capsule.font = .systemFont(ofSize: 13, weight: .semibold)
-        capsule.textColor = DesignSystem.protoText
+        let capsule = DesignSystem.DynamicColorView()
         capsule.wantsLayer = true
-        capsule.layer?.cornerRadius = 15
-        capsule.layer?.masksToBounds = true
-        capsule.layer?.backgroundColor = DesignSystem.cardBackground.cgColor
+        capsule.layer?.cornerRadius = 15; capsule.layer?.masksToBounds = true
+        capsule.dynamicBackground = DesignSystem.cardBackground
+        let capsuleLabel = NSTextField(
+            labelWithString: "制动液液位：低，请尽快保养 · 本地识别")
+        capsuleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        capsuleLabel.textColor = DesignSystem.protoText
+        capsuleLabel.translatesAutoresizingMaskIntoConstraints = false
+        capsule.addSubview(capsuleLabel)
         capsule.translatesAutoresizingMaskIntoConstraints = false
-        capsule.heightAnchor.constraint(equalToConstant: 30).isActive = true
+        NSLayoutConstraint.activate([
+            capsuleLabel.centerYAnchor.constraint(equalTo: capsule.centerYAnchor),
+            capsuleLabel.leadingAnchor.constraint(
+                equalTo: capsule.leadingAnchor, constant: 14),
+            capsuleLabel.trailingAnchor.constraint(
+                equalTo: capsule.trailingAnchor, constant: -14),
+            capsule.heightAnchor.constraint(equalToConstant: 30),
+        ])
         for v in [dash, sel, line1, line2, capsule] { addSubview(v) }
         NSLayoutConstraint.activate([
             dash.topAnchor.constraint(equalTo: topAnchor, constant: 28),
@@ -676,7 +707,7 @@ final class FeaturePageView: NSView {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"]
             as? String ?? "未知"
         let ver = DesignSystem.mutedTextLabel(
-            "版本 \(v)（开发版 · 开发包 2.3.0-p2q）· Personal AI Translation Assistant",
+            "版本 \(v)（开发版 · 开发包 2.3.0-p2r）· Personal AI Translation Assistant",
             size: 13.5)
         ver.alignment = .center
         let desc = DesignSystem.mutedTextLabel(

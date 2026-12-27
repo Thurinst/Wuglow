@@ -42,20 +42,31 @@ enum DesignSystem {
     // MARK: 字体（SF 系统字体，字号 + 字重一起定）
 
     // MARK: 原型组件（p2k：与 HTML 同尺寸/字号/间距）
-    static func badge(_ text: String, planned: Bool = false, readonly: Bool = false) -> NSTextField {
-        let b = NSTextField(labelWithString: "  \(text)  ")
+    static func badge(_ text: String, planned: Bool = false, readonly: Bool = false) -> NSView {
+        // 胶囊容器+居中标签：NSTextField 固定高时文字靠上（p2q 机主标注），
+        // 且 layer cgColor 是外观快照、切深浅色冻结。容器动态色+标签 centerY。
+        let box = DynamicColorView(); box.wantsLayer = true
+        box.layer?.cornerRadius = 9; box.layer?.masksToBounds = true
+        box.dynamicBackground = readonly ? card2Background
+            : (planned ? protoAmber : protoGreen).withAlphaComponent(0.16)
+        if readonly || planned {
+            box.layer?.borderWidth = 1; box.dynamicBorder = protoBorder
+        }
+        let b = NSTextField(labelWithString: text)
         b.font = .systemFont(ofSize: 10.5, weight: .bold)
-        b.textColor = readonly ? mutedText : (planned ? .systemOrange : .systemGreen)
-        b.wantsLayer = true; b.layer?.cornerRadius = 10; b.layer?.masksToBounds = true
-        b.layer?.backgroundColor = (readonly ? card2Background
-            : (planned ? NSColor.systemOrange : NSColor.systemGreen).withAlphaComponent(0.16)).cgColor
-        if readonly || planned { b.layer?.borderWidth = 1; b.layer?.borderColor = protoBorder.cgColor }
+        b.textColor = readonly ? mutedText : (planned ? protoAmber : protoGreen)
+        b.lineBreakMode = .byTruncatingTail; b.maximumNumberOfLines = 1
         b.translatesAutoresizingMaskIntoConstraints = false
-        b.setContentHuggingPriority(.required, for: .horizontal)
-        b.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        b.lineBreakMode = .byTruncatingTail
-        b.maximumNumberOfLines = 1
-        return b
+        box.addSubview(b); box.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            b.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+            b.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 8),
+            b.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -8),
+            box.heightAnchor.constraint(equalToConstant: 18),
+        ])
+        box.setContentHuggingPriority(.required, for: .horizontal)
+        box.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return box
     }
     static func cardTitle(_ text: String) -> NSTextField {
         truncatingLabel(text, font: .systemFont(ofSize: 14.5, weight: .semibold), color: protoText)
@@ -71,6 +82,10 @@ enum DesignSystem {
     static var protoGreen: NSColor {
         NSColor(red: 0.188, green: 0.820, blue: 0.345, alpha: 1)
     }
+
+    static var protoAmber: NSColor { NSColor(red: 1, green: 0.624, blue: 0.039, alpha: 1) } // --amber #ff9f0a
+    static var protoRed: NSColor { NSColor(red: 1, green: 0.271, blue: 0.227, alpha: 1) } // --red #ff453a
+    static var protoPurple: NSColor { NSColor(red: 0.749, green: 0.353, blue: 0.949, alpha: 1) } // --purple #bf5af2
 
     /// 原型 .switch：44×26、开启绿 #30d158、关 card2 底+边框、白圆钮 20。
     /// NSSwitch 是系统蓝且不可改色，与 demo 不一致，故自绘；
@@ -184,10 +199,10 @@ enum DesignSystem {
                 equalTo: container.topAnchor, constant: 13),
             control.trailingAnchor.constraint(
                 equalTo: container.trailingAnchor),
-            container.heightAnchor.constraint(
-                greaterThanOrEqualTo: textStack.heightAnchor, constant: 26),
-            container.heightAnchor.constraint(
-                greaterThanOrEqualTo: control.heightAnchor, constant: 26),
+            textStack.bottomAnchor.constraint(
+                equalTo: container.bottomAnchor, constant: -13),
+            control.bottomAnchor.constraint(
+                lessThanOrEqualTo: container.bottomAnchor, constant: -13),
             divider.leadingAnchor.constraint(
                 equalTo: container.leadingAnchor),
             divider.trailingAnchor.constraint(
@@ -212,7 +227,11 @@ enum DesignSystem {
             NSLayoutConstraint.activate([
                 view.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 6),
                 view.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
-                view.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
+                (view is NSButton || view is ProtoSwitch
+                    ? view.trailingAnchor.constraint(
+                        lessThanOrEqualTo: wrap.trailingAnchor)
+                    : view.trailingAnchor.constraint(
+                        equalTo: wrap.trailingAnchor)),
                 view.bottomAnchor.constraint(
                     equalTo: wrap.bottomAnchor, constant: -6),
             ])
@@ -233,32 +252,89 @@ enum DesignSystem {
         }
         return stack
     }
-    /// 原型 .btn / .btn.small / .btn.primary：13/12.5 半粗、9/7 圆角、card2 底
+    /// 原型 .btn：自绘（NSButton rounded 是系统灰胶囊，与 demo card2 底+
+    /// 边框+9 圆角不一致）；宽=文字+32（small +22），高 34/28，文字居中。
+    final class ProtoButton: NSButton {
+        var primary = false; var smallBtn = false; var danger = false
+        override var title: String {
+            didSet { invalidateIntrinsicContentSize(); needsDisplay = true }
+        }
+        override var intrinsicContentSize: NSSize {
+            let w = (title as NSString).size(
+                withAttributes: [.font: font ?? .systemFont(ofSize: 13)]).width
+            return NSSize(width: ceil(w) + (smallBtn ? 22 : 32)
+                            + (image == nil ? 0 : 21),
+                          height: smallBtn ? 28 : 34)
+        }
+        override func draw(_ dirtyRect: NSRect) {
+            let r = bounds.insetBy(dx: 0.5, dy: 0.5)
+            let path = NSBezierPath(roundedRect: r,
+                                    xRadius: smallBtn ? 7 : 9,
+                                    yRadius: smallBtn ? 7 : 9)
+            let alpha: CGFloat = isEnabled ? 1 : 0.45
+            (primary ? accent : card2Background).withAlphaComponent(alpha).setFill()
+            path.fill()
+            if !primary {
+                protoBorder.withAlphaComponent(alpha).setStroke()
+                path.lineWidth = 1; path.stroke()
+            }
+            let color = (primary ? NSColor.white
+                         : danger ? protoRed : protoText).withAlphaComponent(alpha)
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font ?? .systemFont(ofSize: 13, weight: .semibold),
+                .foregroundColor: color]
+            let size = (title as NSString).size(withAttributes: attrs)
+            var textX = (bounds.width - size.width) / 2
+            if let image {
+                let iw: CGFloat = 15
+                textX = (bounds.width - size.width - iw - 6) / 2 + iw + 6
+                image.draw(in: NSRect(
+                    x: textX - iw - 6, y: (bounds.height - iw) / 2,
+                    width: iw, height: iw))
+            }
+            (title as NSString).draw(
+                at: NSPoint(x: textX,
+                            y: (bounds.height - size.height) / 2),
+                withAttributes: attrs)
+        }
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance(); needsDisplay = true
+        }
+    }
     static func protoButton(_ title: String, primary: Bool = false, small: Bool = false,
+                            danger: Bool = false,
                             target: AnyObject?, action: Selector) -> NSButton {
-        let b = NSButton(title: title, target: target, action: action)
-        b.bezelStyle = .rounded
+        let b = ProtoButton(title: title, target: target, action: action)
+        b.primary = primary; b.smallBtn = small; b.danger = danger
+        b.isBordered = false
         b.font = .systemFont(ofSize: small ? 12.5 : 13, weight: .semibold)
-        if primary { b.bezelColor = accent; b.contentTintColor = .white }
         b.translatesAutoresizingMaskIntoConstraints = false
-        // 原型 .btn padding 8/16、.btn.small 5/11：给足最小宽高，
-        // 不让 NSButton 固有尺寸把按钮压得比 demo 小一圈
-        b.heightAnchor.constraint(greaterThanOrEqualToConstant: small ? 28 : 36).isActive = true
-        b.widthAnchor.constraint(
-            greaterThanOrEqualToConstant: small ? 64 : 92).isActive = true
+        b.setContentHuggingPriority(.required, for: .horizontal)
+        b.setContentCompressionResistancePriority(.required, for: .horizontal)
         return b
     }
-    static func chip(_ text: String, accentChip: Bool = false) -> NSTextField {
-        let c = NSTextField(labelWithString: "  \(text)  ")
+    static func chip(_ text: String, accentChip: Bool = false) -> NSView {
+        // 同 badge：容器动态色+标签居中，修文字靠上与深浅色冻结
+        let box = DynamicColorView(); box.wantsLayer = true
+        box.layer?.cornerRadius = 12; box.layer?.masksToBounds = true
+        box.layer?.borderWidth = 1
+        box.dynamicBackground = accentChip ? accent.withAlphaComponent(0.12) : card2Background
+        box.dynamicBorder = accentChip ? accent : protoBorder
+        let c = NSTextField(labelWithString: text)
         c.font = .systemFont(ofSize: 12.5)
         c.textColor = accentChip ? accent : protoText
-        c.wantsLayer = true; c.layer?.cornerRadius = 12; c.layer?.masksToBounds = true
-        c.layer?.backgroundColor = (accentChip ? accent.withAlphaComponent(0.12) : card2Background).cgColor
-        c.layer?.borderWidth = 1
-        c.layer?.borderColor = (accentChip ? accent : protoBorder).cgColor
+        c.lineBreakMode = .byTruncatingTail; c.maximumNumberOfLines = 1
         c.translatesAutoresizingMaskIntoConstraints = false
-        c.heightAnchor.constraint(equalToConstant: 24).isActive = true
-        return c
+        box.addSubview(c); box.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            c.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+            c.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 12),
+            c.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -12),
+            box.heightAnchor.constraint(equalToConstant: 25),
+        ])
+        box.setContentHuggingPriority(.required, for: .horizontal)
+        box.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return box
     }
     /// 原型关于/身份 .set-row：左 13.5 半粗、右 12.5 muted 值，
     /// padding 13、底分隔线（卡内最后一行由 cardStack 去线）
@@ -283,6 +359,10 @@ enum DesignSystem {
                 lessThanOrEqualTo: r.leadingAnchor, constant: -14),
             r.topAnchor.constraint(equalTo: container.topAnchor, constant: 13),
             r.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            l.bottomAnchor.constraint(
+                lessThanOrEqualTo: container.bottomAnchor, constant: -13),
+            r.bottomAnchor.constraint(
+                lessThanOrEqualTo: container.bottomAnchor, constant: -13),
             container.heightAnchor.constraint(
                 greaterThanOrEqualTo: l.heightAnchor, constant: 26),
             container.heightAnchor.constraint(
@@ -334,7 +414,13 @@ enum DesignSystem {
         let st = NSStackView(views: views); st.orientation = .vertical
         st.alignment = .leading; st.spacing = spacing
         st.translatesAutoresizingMaskIntoConstraints = false
-        for v in views { v.widthAnchor.constraint(equalTo: st.widthAnchor).isActive = true }
+        for v in views {
+            // 按钮/开关/分段/下拉按固有宽靠左，绝不被 vStack 拉满宽
+            // （p2q「管理名单」满宽根因）；卡片/标签/滚动区才满宽
+            if v is NSButton || v is ProtoSwitch || v is NSSegmentedControl
+                || v is NSPopUpButton { continue }
+            v.widthAnchor.constraint(equalTo: st.widthAnchor).isActive = true
+        }
         return st
     }
 
@@ -382,8 +468,20 @@ enum DesignSystem {
     static var mutedText: NSColor { dynamic(light: (0.431,0.431,0.451), dark: (0.631,0.631,0.667)) } // --muted
     static var faintText: NSColor { dynamic(light: (0.682,0.682,0.698), dark: (0.431,0.431,0.471)) } // --faint
     static var protoText: NSColor { dynamic(light: (0.114,0.114,0.122), dark: (0.961,0.961,0.969)) } // --text
-    static var protoBorder: NSColor { dynamic(light: (0.91,0.91,0.91), dark: (0.26,0.27,0.31)) }
-    static var hoverBackground: NSColor { dynamic(light: (0.925,0.925,0.933), dark: (0.18,0.19,0.22)) }
+    static var protoBorder: NSColor { // --border rgba 黑/白 .09
+        NSColor(name: nil) { a in
+            a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                ? NSColor.white.withAlphaComponent(0.09)
+                : NSColor.black.withAlphaComponent(0.09)
+        }
+    }
+    static var hoverBackground: NSColor { // --hover
+        NSColor(name: nil) { a in
+            a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                ? NSColor.white.withAlphaComponent(0.06)
+                : NSColor.black.withAlphaComponent(0.05)
+        }
+    }
     static func dynamic(light: (CGFloat,CGFloat,CGFloat), dark: (CGFloat,CGFloat,CGFloat)) -> NSColor {
         NSColor(name: nil) { appearance in
             let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -413,7 +511,7 @@ enum DesignSystem {
     static func pageTitle(_ title: String) -> NSTextField {
         let label = NSTextField(labelWithString: title)
         label.font = .systemFont(ofSize: 24, weight: .bold)
-        label.textColor = text
+        label.textColor = protoText
         label.lineBreakMode = .byTruncatingTail
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label.translatesAutoresizingMaskIntoConstraints = false
@@ -422,7 +520,7 @@ enum DesignSystem {
     static func pageDescription(_ title: String) -> NSTextField {
         let label = NSTextField(labelWithString: title)
         label.font = .systemFont(ofSize: 13.5)
-        label.textColor = secondaryText
+        label.textColor = mutedText
         label.lineBreakMode = .byWordWrapping
         label.usesSingleLineMode = false
         label.cell?.wraps = true
@@ -451,7 +549,7 @@ enum DesignSystem {
     static func card(_ content: NSView) -> NSView {
         let box = DynamicColorView(); box.wantsLayer = true
         box.dynamicBackground = cardBackground
-        box.dynamicBorder = separator
+        box.dynamicBorder = protoBorder
         box.layer?.borderWidth = 1
         box.layer?.cornerRadius = 14
         box.translatesAutoresizingMaskIntoConstraints = false
@@ -632,7 +730,8 @@ enum DesignSystem {
     /// 递归把文本/按钮/输入控件设为可压缩：固有宽度不得撑大窗口。
     /// 固定尺寸图标按钮（已有等宽约束）不受影响，只降压缩阻力。
     static func preventIntrinsicStretch(_ view: NSView) {
-        if view is NSTextField || view is NSButton
+        if view is ProtoButton { /* 自绘按钮固有宽不可降 */ }
+        else if view is NSTextField || view is NSButton
             || view is NSPopUpButton || view is NSSegmentedControl {
             view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             if let field = view as? NSTextField, !field.isEditable {
@@ -644,7 +743,7 @@ enum DesignSystem {
                     field.cell?.wraps = true
                 }
             }
-            if let button = view as? NSButton {
+            if let button = view as? NSButton, !(button is ProtoButton) {
                 button.cell?.wraps = true
                 button.cell?.lineBreakMode = .byWordWrapping
             }

@@ -157,7 +157,8 @@ final class MemoryPanelWindowController: NSWindowController,
             b.bezelStyle = .rounded
             b.cell?.wraps = true
             b.cell?.lineBreakMode = .byWordWrapping
-            b.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            b.setContentCompressionResistancePriority(.required, for: .horizontal)
+            b.setContentHuggingPriority(.required, for: .horizontal)
         }
         var rows: [NSView] = []
         var i = 0
@@ -165,7 +166,7 @@ final class MemoryPanelWindowController: NSWindowController,
             let pair = Array(buttons[i..<min(i + 2, buttons.count)])
             let row = NSStackView(views: pair)
             row.orientation = .horizontal
-            row.distribution = .fillEqually
+            row.distribution = .fill
             row.spacing = DesignSystem.space8
             row.translatesAutoresizingMaskIntoConstraints = false
             rows.append(row)
@@ -177,7 +178,7 @@ final class MemoryPanelWindowController: NSWindowController,
         stack.spacing = DesignSystem.space8
         stack.translatesAutoresizingMaskIntoConstraints = false
         for row in rows {
-            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            row.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor).isActive = true
         }
         return stack
     }
@@ -408,7 +409,7 @@ final class MemoryPanelWindowController: NSWindowController,
             return row
         }
         // 徽标保持胶囊宽靠左，不被 vStack 满宽拉成整条
-        func badgeLine(_ badge: NSTextField) -> NSView {
+        func badgeLine(_ badge: NSView) -> NSView {
             let row = NSStackView(views: [badge, NSView()])
             row.orientation = .horizontal
             row.spacing = 0
@@ -470,7 +471,7 @@ final class MemoryPanelWindowController: NSWindowController,
         // 来源徽标四类严格区分
         // 四徽标两行排布：单行 intrinsic 约 560pt 会撑宽整页、
         // 挤压左侧导航（p2k 真机导航变窄根因之一）
-        func badgePair(_ a: NSTextField, _ b: NSTextField) -> NSStackView {
+        func badgePair(_ a: NSView, _ b: NSView) -> NSStackView {
             let row = NSStackView(views: [a, b, NSView()])
             row.orientation = .horizontal
             row.spacing = 8
@@ -495,14 +496,30 @@ final class MemoryPanelWindowController: NSWindowController,
                 + "AI 推断：规划中，确认后才生效；用户指定优先级最高；"
                 + "用户确认保留原来源依据。推断永远标注为推断，不冒充事实。"),
         ], spacing: 10))
+        let profileCard = DesignSystem.card(DesignSystem.vStack([
+            DesignSystem.cardTitle("系统对你的了解"),
+            badgeLine(DesignSystem.badge("画像规划中", planned: true)),
+            DesignSystem.mutedTextLabel(
+                "画像带置信度与证据数，可逐项关闭；无证据不判定水平、不编造。"
+                + "当前只提供弱信号统计概览，在下方「更多 / 管理记忆」主动查看。"),
+        ], spacing: 10))
+        let aiSuggestCard = DesignSystem.card(DesignSystem.vStack([
+            DesignSystem.cardTitle("待确认 AI 建议"),
+            badgeLine(DesignSystem.badge("规划中 · 未生效", planned: true)),
+            DesignSystem.mutedTextLabel(
+                "AI 辅助记忆尚未实现。规划中确认前不生效、不影响翻译；"
+                + "重要画像、术语与偏好变更一律须经你确认，AI 不得直接改写。"),
+        ], spacing: 10))
+        let pendingTitle = DesignSystem.cardTitle("待你确认")
         let stack = NSStackView(views: [
             pageTitle, pageHint, layersCard, memoryGrid, sourceCard,
+            profileCard, pendingTitle,
             feedbackLabel,
             stepTitle(0, "先想译法，再点「显示译法」，最后标记记得或不记得。"),
             reviewCard,
             stepTitle(1, "搜索或点一行词条，下方详情会显示原文、译法和朗读；再点「加入今日复习」。"),
             searchRow, tableScroll, detailCard, // 列表先于详情，首屏可见
-            candidateTitle, candidateCard, exportRow,
+            candidateTitle, candidateCard, aiSuggestCard, exportRow,
             advButton, advanced, bottomSpacer,
         ])
         stack.orientation = .vertical
