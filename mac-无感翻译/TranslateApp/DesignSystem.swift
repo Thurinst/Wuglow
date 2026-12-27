@@ -246,6 +246,9 @@ enum DesignSystem {
             }
         }
         let stack = vStack([head] + wrapped, spacing: 0)
+        for view in stack.arrangedSubviews {
+            view.setContentHuggingPriority(.required, for: .vertical)
+        }
         // 原型 .card h3 margin-bottom 12；无标题卡（关于 detail）不加
         if head.identifier?.rawValue != "noHead" {
             stack.setCustomSpacing(12, after: head)
@@ -378,10 +381,12 @@ enum DesignSystem {
                 lessThanOrEqualTo: container.bottomAnchor, constant: -13),
             r.bottomAnchor.constraint(
                 lessThanOrEqualTo: container.bottomAnchor, constant: -13),
+            // 行高钉死=内容+26（demo set-row padding 13）：只给 >= 时
+            // stack 会把多余高度塞进行容器，关于 detail 三行被拉开大空白
+            container.heightAnchor.constraint(
+                equalTo: r.heightAnchor, constant: 26),
             container.heightAnchor.constraint(
                 greaterThanOrEqualTo: l.heightAnchor, constant: 26),
-            container.heightAnchor.constraint(
-                greaterThanOrEqualTo: r.heightAnchor, constant: 26),
             divider.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             divider.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             divider.bottomAnchor.constraint(equalTo: container.bottomAnchor),
