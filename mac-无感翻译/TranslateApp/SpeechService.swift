@@ -1,4 +1,5 @@
 import AVFoundation
+import CryptoKit
 
 /// 全局共享朗读器：系统语音（AVSpeechSynthesizer）与 DeepSeek 官方 TTS 二选一。
 /// 朗读统计按喇叭点击次数计（用户 2026-12-21 定）：手动点击即记录，
@@ -24,6 +25,9 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
     private var activeGateID = 0
     private var lastCancelAt: Date?
     private var pendingStart: DispatchWorkItem?
+    // p2v DeepSeek 已合成音频缓存（内存+落盘）：生成式 TTS 每次重新
+    // 合成发音会漂移（brake 每次读法不同），同文本同音色复用同一份
+    private var ttsMemoryCache: [String: Data] = [:]
 
     private struct PendingPlayback {
         let utterance: AVSpeechUtterance? // 系统语音才有；DeepSeek 为 nil
@@ -115,7 +119,7 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
         let gen = generation
         scheduleStart(id: id, afterCancellingSystem: hadSystemUtterance) { [weak self] in
             guard let self else { return }
-            self.fetchDeepSeekAudio(text: sample, voiceID: voiceID) { [weak self] data in
+            self.fetchDeepSeekAudio(text: sample, voiceID: voiceID, lang: "zh") { [weak self] data in
                 guard let self, self.generation == gen, self.gate.isActive(id: id)
                 else { return }
                 if let data, self.playAudio(data) { return }
@@ -185,19 +189,31 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
                     entry: entry, lang: lang)
                 self.fetchDeepSeekAudio(
                     text: normalized,
-                    voiceID: settings.deepSeekVoice) { [weak self] data in
+                    voiceID: settings.deepSeekVoice, lang: lang) { [weak self] data in
                     guard let self, self.generation == gen,
                           self.gate.isActive(id: id) else { return }
                     if let data, self.playAudio(data) {
                         self.pending?.startedAt = Date()
                         return
                     }
-                    // 失败回退系统语音只发生一次：计数已在入口记过，
-                    // 这里只补播放与完成信号，不与 DeepSeek 叠加
-                    self.pending = nil
-                    self.speakWithSystemVoice(
-                        normalized, language: language, voiceIdentifier: nil,
-                        kind: kind, trigger: trigger, entry: entry, gateID: id)
+                    // 失败先重试一次再回退：偶发失败直接回退系统语音会
+                    // 与平时 DeepSeek 发音完全不同（一致性问题一部分）
+                    self.fetchDeepSeekAudio(
+                        text: normalized,
+                        voiceID: settings.deepSeekVoice, lang: lang,
+                        allowCache: false) { [weak self] retryData in
+                        guard let self, self.generation == gen,
+                              self.gate.isActive(id: id) else { return }
+                        if let retryData, self.playAudio(retryData) {
+                            self.pending?.startedAt = Date()
+                            return
+                        }
+                        self.pending = nil
+                        self.speakWithSystemVoice(
+                            normalized, language: language, voiceIdentifier: nil,
+                            kind: kind, trigger: trigger, entry: entry, gateID: id)
+                    }
+                    return
                 }
             } else {
                 self.speakWithSystemVoice(
@@ -261,12 +277,17 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
                                       trigger: String? = nil, entry: String? = nil,
                                       gateID: Int = 0) {
         let utter = AVSpeechUtterance(string: text)
+        // 固定语言地区/速率/音调/音量：调用方传 en/zh 简写时不让
+        // 系统按当前默认地区漂移，同文本每次同一发音参数
+        let canonical = language.hasPrefix("zh") ? "zh-CN" : "en-US"
         if let id = voiceIdentifier, let v = AVSpeechSynthesisVoice(identifier: id) {
             utter.voice = v
         } else {
-            utter.voice = voice(for: language)
+            utter.voice = voice(for: canonical)
         }
         utter.rate = 0.5
+        utter.pitchMultiplier = 1.0
+        utter.volume = 1.0
         if let kind, let trigger, let entry {
             pending = PendingPlayback(utterance: utter, text: text,
                                       kind: kind, gateID: gateID,
@@ -280,8 +301,32 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
 
     /// DeepSeek 官方 TTS：POST /v1/tools/tts，voice_id=stella/tide，返回 WAV。
     /// 完成回调在主线程；任何失败（无 Key/网络/非 200/空数据）回调 nil 由调用方回退。
-    private func fetchDeepSeekAudio(text: String, voiceID: String,
+    private func ttsCacheURL(key: String) -> URL? {
+        guard let base = FileManager.default.urls(
+            for: .applicationSupportDirectory, in: .userDomainMask).first
+        else { return nil }
+        let dir = base.appendingPathComponent("无感翻译/TTSCache", isDirectory: true)
+        let digest = SHA256.hash(data: Data(key.utf8))
+            .map { String(format: "%02x", $0) }.joined()
+        return dir.appendingPathComponent(digest + ".wav")
+    }
+
+    private func fetchDeepSeekAudio(text: String, voiceID: String, lang: String,
+                                    allowCache: Bool = true,
                                     completion: @escaping (Data?) -> Void) {
+        let cacheKey = TTSCacheKey.make(
+            engine: "deepseek", voiceID: voiceID, lang: lang, text: text)
+        if allowCache {
+            if let cached = ttsMemoryCache[cacheKey] {
+                completion(cached); return
+            }
+            if let url = ttsCacheURL(key: cacheKey),
+               let data = try? Data(contentsOf: url), data.count > 44,
+               data.prefix(4) == Data("RIFF".utf8) {
+                ttsMemoryCache[cacheKey] = data
+                completion(data); return
+            }
+        }
         let key = TranslateSettings.shared.resolvedDeepSeekTTSKey
         guard !key.isEmpty,
               let url = URL(string: "https://api.deepseek.com/v1/tools/tts") else {
@@ -304,6 +349,16 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
                 // 只接受 200 且像 WAV（RIFF 头）的数据，错误 JSON 不当音频播
                 if status == 200, let data, data.count > 44,
                    data.prefix(4) == Data("RIFF".utf8) {
+                    // 合成成功即缓存：之后同文本同音色播同一份音频，
+                    // 发音不再每次漂移，也不再重复计费/等待
+                    self?.ttsMemoryCache[cacheKey] = data
+                    if let url = self?.ttsCacheURL(key: cacheKey) {
+                        try? FileManager.default.createDirectory(
+                            at: url.deletingLastPathComponent(),
+                            withIntermediateDirectories: true)
+                        try? data.write(to: url, options: .atomic)
+                        self?.pruneTTSCache()
+                    }
                     completion(data)
                 } else {
                     completion(nil)
@@ -312,6 +367,25 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
         }
         ttsTask = task
         task.resume()
+    }
+
+    /// 缓存上限：最多 300 个文件，超限删最旧（按修改时间）
+    private func pruneTTSCache() {
+        guard let dir = ttsCacheURL(key: "x")?.deletingLastPathComponent(),
+              let files = try? FileManager.default.contentsOfDirectory(
+                at: dir, includingPropertiesForKeys: [.contentModificationDateKey])
+        else { return }
+        guard files.count > 300 else { return }
+        let sorted = files.sorted {
+            let a = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?
+                .contentModificationDate ?? .distantPast
+            let b = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]))?
+                .contentModificationDate ?? .distantPast
+            return a < b
+        }
+        for f in sorted.prefix(files.count - 300) {
+            try? FileManager.default.removeItem(at: f)
+        }
     }
 
     /// 播放 DeepSeek 返回的 WAV；解码/播放失败返回 false 由调用方回退系统语音

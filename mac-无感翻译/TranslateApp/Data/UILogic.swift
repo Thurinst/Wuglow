@@ -173,6 +173,19 @@ struct SpeechGate {
     var hasActive: Bool { activeKey != nil }
 }
 
+// MARK: TTS 音频缓存键（p2v：同文本同音色发音一致）
+
+/// DeepSeek 是生成式 TTS：同一文本每次重新合成，发音/语调会漂移
+/// （真机视频 brake 每次读法不同）。已合成音频按
+/// 引擎+音色+语言+归一化文本缓存复用，之后每次点击播同一份音频。
+enum TTSCacheKey {
+    static func make(engine: String, voiceID: String, lang: String, text: String) -> String {
+        let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        return [engine, voiceID, lang, normalized].joined(separator: "|")
+    }
+}
+
 // MARK: 统计下钻（UI_DESIGN §4.10，用户定版）
 
 enum StatisticsDrilldown: String, CaseIterable {

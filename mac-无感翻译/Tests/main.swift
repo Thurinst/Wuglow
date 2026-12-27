@@ -1502,5 +1502,16 @@ do {
     check(expired.shouldStart, "speech gate expired active does not deadlock")
 }
 
+// p2v TTS 缓存键：同文本同音色同键（大小写/首尾空白归一），换音色/语言不同键
+check(TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "en", text: " brake ")
+      == TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "en", text: "Brake"),
+      "tts cache key same text same voice")
+check(TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "en", text: "brake")
+      != TTSCacheKey.make(engine: "deepseek", voiceID: "tide", lang: "en", text: "brake"),
+      "tts cache key differs by voice")
+check(TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "en", text: "brake")
+      != TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "zh", text: "brake"),
+      "tts cache key differs by language")
+
 print(failures == 0 ? "ALL PASS" : "\(failures) FAILURES")
 exit(failures == 0 ? 0 : 1)
