@@ -242,8 +242,8 @@ final class MemoryPanelWindowController: NSWindowController,
 
         // 第二步：词条列表（截断）+ 详情（换行滚动）
         let columns: [(String, String, CGFloat, CGFloat)] = [
-            ("lemma", "查过的词/句", 260, 140), ("lang", "语言", 56, 44),
-            ("translate", "查过次数", 72, 56), ("days", "出现天数", 72, 56),
+            ("lemma", "词条", 260, 140), ("translate", "查询", 72, 56),
+            ("lang", "语言", 56, 44), ("days", "出现天数", 72, 56),
             ("tags", "分类标签", 150, 80),
         ]
         for (id, title, width, minWidth) in columns {
@@ -388,7 +388,7 @@ final class MemoryPanelWindowController: NSWindowController,
         bottomSpacer.heightAnchor.constraint(equalToConstant: 36).isActive = true
         let pageTitle = DesignSystem.pageHeader("我的记忆", badge: "已实现")
         let pageHint = DesignSystem.pageDescription(
-            "先复习；没有到期词就点一个词条加入今日复习。筛选、候选确认和导出删除都在「更多 / 管理记忆」里。")
+            "回答「系统记住了我什么、从哪来的、能不能信、如何影响翻译」。每条记忆可确认、修改、拒绝、删除；推断永远标注为推断，不冒充事实。")
         // 原型：三层 layers 卡（Identity 只读 / Soul 可调 / Memory 可确认删除）
         func layerRow(_ name: String, _ desc: String,
                       _ badge: String, planned: Bool = false,
@@ -415,14 +415,39 @@ final class MemoryPanelWindowController: NSWindowController,
             row.translatesAutoresizingMaskIntoConstraints = false
             return row
         }
-        let layersCard = DesignSystem.card(DesignSystem.vStack([
-            layerRow("产品身份 Identity", "Wuglow 是谁、守什么底线。产品定义，改不了。",
-                     "只读 ›", readonly: true),
-            layerRow("Wuglow 的灵魂 Soul", "它怎么说话、怎么取舍译法。你可以调，有版本，可恢复默认。",
-                     "你可调 ›"),
-            layerRow("我的记忆 Memory", "它记住的关于你的事。每条带来源与可信度，你说了算。",
-                     "你可确认 / 删除"),
-        ], spacing: 12))
+        func layerCard(_ icon: String, _ name: String, _ desc: String,
+                       _ badge: String, planned: Bool = false,
+                       readonly: Bool = false) -> NSView {
+            DesignSystem.card(DesignSystem.vStack([
+                DesignSystem.truncatingLabel(
+                    icon, font: .systemFont(ofSize: 18),
+                    color: DesignSystem.accent),
+                DesignSystem.truncatingLabel(
+                    name, font: .systemFont(ofSize: 14.5, weight: .semibold),
+                    color: DesignSystem.protoText),
+                DesignSystem.mutedTextLabel(desc),
+                badgeLine(DesignSystem.badge(badge, planned: planned,
+                                             readonly: readonly)),
+            ], spacing: 8))
+        }
+        let layersRow = NSStackView(views: [
+            layerCard("▦", "产品身份 Identity",
+                      "Wuglow 是谁、守什么底线。产品定义，改不了。",
+                      "🔒 只读 ›", readonly: true),
+            layerCard("✦", "Wuglow 的灵魂 Soul",
+                      "它怎么说话、怎么取舍译法。你可以调，有版本，可恢复默认。",
+                      "你可调 ›"),
+            layerCard("⛁", "我的记忆 Memory",
+                      "它记住的关于你的事。每条带来源与可信度，你说了算。",
+                      "你可确认 / 删除"),
+        ])
+        layersRow.orientation = .horizontal
+        layersRow.alignment = .top
+        layersRow.distribution = .fillEqually
+        layersRow.spacing = 16
+        layersRow.translatesAutoresizingMaskIntoConstraints = false
+        let layersCard = layersRow
+        _ = layerRow
         // 本地自动 / AI 辅助 grid2（AI 规划中，不伪装已实现）
         let localCard = DesignSystem.card(DesignSystem.vStack([
             DesignSystem.cardTitle("本地自动记忆"),

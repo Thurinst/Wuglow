@@ -176,10 +176,18 @@ final class StatisticsWindowController: NSWindowController,
             "只回答「我用过多少」：做了什么、多少次。统计不推断你是否掌握某个词"
             + "——那是记忆页的事，且需证据。点任意指标卡下钻明细。")
 
+        // 原型：seg 紧凑左置（非满宽）；下钻展开卡紧跟指标卡、
+        // 在按入口/语言 grid 之前（点听过原文即在卡下展开）。
+        rangeControl.widthAnchor.constraint(equalToConstant: 340).isActive = true
+        let segRow = NSStackView(views: [rangeControl, NSView()])
+        segRow.orientation = .horizontal
+        segRow.translatesAutoresizingMaskIntoConstraints = false
+        let drillCard = DesignSystem.card(DesignSystem.vStack(
+            [drilldownTitleLabel, tableScroll, emptyLabel,
+             drilldownNoteLabel], spacing: 10))
         let stack = NSStackView(views: [
-            title, desc, rangeControl, cardRow, distributionStack,
-            heardStack, drilldownTitleLabel, drilldownNoteLabel,
-            tableScroll, emptyLabel, footnoteLabel,
+            title, desc, segRow, cardRow, drillCard, distributionStack,
+            heardStack, footnoteLabel,
         ])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -269,8 +277,10 @@ final class StatisticsWindowController: NSWindowController,
 
     private static let entryNames: [String: String] = [
         "main_window": "主窗口", "main_window_reverse": "主窗口",
-        "main_window_history": "主窗口历史", "popup": "划词",
-        "screenshot": "截图", "copy_auto": "复制翻译", "memory": "记忆页",
+        "main_window_history": "主窗口", "popup": "划词",
+        "selection": "划词", "double_click": "双击",
+        "screenshot": "截图", "copy": "复制 ⌥D", "copy_auto": "复制 ⌥D",
+        "copy_manual": "复制 ⌥D", "memory": "记忆页",
     ]
 
     private func barCard(_ title: String,

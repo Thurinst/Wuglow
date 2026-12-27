@@ -1059,16 +1059,23 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         // 嵌入的旧窗口根视图原约束随换父视图失效，在此统一钉边+内距
         page.translatesAutoresizingMaskIntoConstraints = false
         pageContainer.addSubview(page)
+        // 页宽用 999 优先级：内容最小宽过大时先破页宽、绝不挤破导航
+        // leading/width（p2l 多页左导航被裁根因）。页内滚动区自行压缩。
+        let w = page.widthAnchor.constraint(
+            equalTo: pageContainer.widthAnchor, constant: -2 * inset)
+        w.priority = NSLayoutConstraint.Priority(999)
         NSLayoutConstraint.activate([
             page.topAnchor.constraint(
                 equalTo: pageContainer.topAnchor, constant: inset),
             page.leadingAnchor.constraint(
                 equalTo: pageContainer.leadingAnchor, constant: inset),
             page.trailingAnchor.constraint(
-                equalTo: pageContainer.trailingAnchor, constant: -inset),
+                lessThanOrEqualTo: pageContainer.trailingAnchor, constant: -inset),
             page.bottomAnchor.constraint(
                 equalTo: pageContainer.bottomAnchor, constant: -inset),
+            w,
         ])
+        page.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     }
 
     @objc private func navTapped(_ sender: NSButton) {
@@ -1124,6 +1131,12 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         // 非当前页移出层级而非仅隐藏：隐藏视图的约束仍参与布局，
         // 记忆页宽内容会持续挤压导航，切回其他页也不恢复（p2k 大 bug）。
         for view in embeddedPages.values { view.removeFromSuperview() }
+        // 演示类页面每次重建：缓存页重挂后 stack 帧失效会重叠
+        // （划词页切回截图页按钮卡片压演示区，p2l 真机）。
+        if page == .popup || page == .screenshot || page == .about
+            || page == .soul || page == .identity {
+            embeddedPages[page] = nil
+        }
         if embeddedPages[page] == nil {
             let view: NSView
             switch page {
@@ -1160,6 +1173,10 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         if let view = embeddedPages[page] {
             view.isHidden = false
             pinPage(view, inset: 0)
+            view.needsLayout = true
+            view.layoutSubtreeIfNeeded()
+            view.needsLayout = true
+            view.layoutSubtreeIfNeeded()
         }
         applySidebarCollapse()
         // 切页刷新对应数据（统计/记忆/设置与独立窗口同一数据源）

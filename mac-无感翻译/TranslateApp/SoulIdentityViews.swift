@@ -109,20 +109,20 @@ final class SoulPageView: NSView {
 
     /// 说话方式 seg 行：(字段, 标题, 说明, 左选项(false), 右选项(true))
     private static let segFields: [(String, String, String, String, String)] = [
-        ("accuracyFirst", "准确还是流畅", "宁可生硬不改原意，还是更像母语表达",
-         "流畅优先", "准确优先"),
-        ("keepTerminology", "术语还是大白话", "专业词优先，还是先让人看懂；缩略词保留原文",
-         "通俗易懂", "专业术语"),
-        ("formalStyle", "语气", "解释和提示用什么口吻",
-         "自然口语", "直接务实"),
-        ("showAlternatives", "解释多少", "不确定时只给首选，还是顺带列出其他译法",
+        ("showAlternatives", "解释多少", "只给译文，还是顺带讲清为什么",
          "只给译文", "均衡解释"),
+        ("keepTerminology", "术语还是大白话", "专业词优先，还是先让人看懂",
+         "通俗易懂", "专业术语"),
+        ("accuracyFirst", "英文缩略词", "IVI、ASPICE 这类词保留原文，还是译成中文",
+         "译成中文", "保留原文"),
+        ("formalStyle", "语气", "解释和提示用什么口吻",
+         "温和鼓励", "直接务实"),
     ]
     private static let switchFields: [(String, String, String)] = [
-        ("explainWhenNeeded", "必要时补充解释",
-         "专业词汇或易误解处补一句简短说明"),
-        ("useMemory", "翻译时使用我的记忆",
-         "使用你确认过的译法与偏好；关掉后只按通用知识翻译，记忆本身不删除"),
+        ("useMemory", "从我的纠正里学习",
+         "你改过的译法，以后同语境直接采用"),
+        ("explainWhenNeeded", "主动提醒待确认记忆",
+         "有新的推断记忆时，在主窗口轻轻提示一次，不弹窗打断"),
     ]
 
     init() {
@@ -147,7 +147,10 @@ final class SoulPageView: NSView {
             d.set(prefs.value(for: field), forKey: key)
         }
         previewLabel.stringValue =
-            "原文：Turn down the volume on the IVI.\n当前策略：" + prefs.previewText
+            "原文：Turn down the volume on the IVI.\n\n"
+            + "发动车之前，先把车机（IVI）的音量调小。\n"
+            + "volume 在汽车语境优先译「音量」，不是「容量」。\n\n"
+            + "当前策略：" + prefs.previewText
     }
 
     private func segRow(_ item: (String, String, String, String, String)) -> NSView {
@@ -214,7 +217,19 @@ final class SoulPageView: NSView {
             DesignSystem.mutedTextLabel("• \($0)")
         }
         let versionCard = protoCard("版本", principleViews)
-        let grid = DesignSystem.grid2(previewCard, versionCard)
+        let saveBtn = DesignSystem.protoButton(
+            "保存灵魂设置", primary: true, target: self,
+            action: #selector(saveSoul))
+        let previewCard2 = protoCard("效果预览", [
+            previewLabel,
+            DesignSystem.mutedTextLabel(
+                "预览随左侧设置实时变化；保存后写入 STYLE.md 并生成新版本。"),
+            saveBtn,
+        ])
+        _ = previewCard
+        let leftCol = DesignSystem.vStack([speakCard, learnCard], spacing: 16)
+        let rightCol = DesignSystem.vStack([previewCard2, versionCard], spacing: 16)
+        let grid = DesignSystem.grid2(leftCol, rightCol)
 
         let reset = DesignSystem.protoButton(
             "恢复默认", target: self, action: #selector(resetDefaults))
@@ -229,8 +244,7 @@ final class SoulPageView: NSView {
         btnRow.spacing = 10
         btnRow.translatesAutoresizingMaskIntoConstraints = false
 
-        let body = NSStackView(views: [speakCard, learnCard, grid, btnRow,
-                                       statusLabel])
+        let body = NSStackView(views: [grid, btnRow, statusLabel])
         let page = scrollingPage(
             title: pageTitle(SidebarPage.soul.title, badge: "代码已实现，真机未验"),
             desc: "灵魂 = 它怎么说话、怎么在几个译法之间取舍。不用写提示词，"
@@ -238,6 +252,11 @@ final class SoulPageView: NSView {
             body: body)
         pin(page, in: self)
         save()
+    }
+
+    @objc private func saveSoul() {
+        save()
+        statusLabel.stringValue = "已保存灵魂设置并生效。"
     }
 
     private func refreshControls() {
@@ -580,12 +599,18 @@ final class FeaturePageView: NSView {
         popupWrap.alignment = .centerY
         popupWrap.translatesAutoresizingMaskIntoConstraints = false
 
-        let demoCard = protoCard("演示", [
+        let sentenceCol = DesignSystem.vStack([
             sentence,
             DesignSystem.mutedTextLabel(
-                "↑ 在任意应用里选中单词，下方弹窗出现；长文本自动换行并限高滚动。"),
-            popupWrap,
-        ])
+                "↑ 在任意应用里选中单词，右侧弹窗出现；长文本自动换行并限高滚动。"),
+        ], spacing: 12)
+        let demoRow = NSStackView(views: [sentenceCol, popupCard])
+        demoRow.orientation = .horizontal
+        demoRow.alignment = .centerY
+        demoRow.spacing = 24
+        demoRow.translatesAutoresizingMaskIntoConstraints = false
+        _ = popupWrap
+        let demoCard = DesignSystem.card(demoRow)
         let trigger = protoCard("触发方式", badge: "已实现", [
             DesignSystem.bodyText(
                 "拖拽划词 / 双击选词可分别开关；先出「译」小按钮，点按才翻译；"
@@ -646,7 +671,7 @@ final class FeaturePageView: NSView {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"]
             as? String ?? "未知"
         let ver = DesignSystem.mutedTextLabel(
-            "版本 \(v)（开发包 2.3.0-p2l）· Personal AI Translation Assistant",
+            "版本 \(v)（开发版 · 开发包 2.3.0-p2m）· Personal AI Translation Assistant",
             size: 13.5)
         ver.alignment = .center
         let desc = DesignSystem.mutedTextLabel(
@@ -678,10 +703,41 @@ final class FeaturePageView: NSView {
         ], spacing: 0))
         let perm = DesignSystem.protoButton(
             "检查辅助功能权限", target: self, action: #selector(checkPermission))
-        finish(title: SidebarPage.about.title, badge: "已实现",
-               desc: "菜单栏划词翻译：选中文字自动翻译，截图 OCR 离线识别，"
-                   + "记忆与统计保存在本机。",
-               views: [hero, info, buttonRow([perm])])
+        // 原型关于页：无页头标题，hero 居中，detail 卡居中限宽 560
+        info.widthAnchor.constraint(equalToConstant: 560).isActive = true
+        let infoWrap = NSStackView(views: [NSView(), info, NSView()])
+        infoWrap.orientation = .horizontal
+        infoWrap.translatesAutoresizingMaskIntoConstraints = false
+        let permWrap = NSStackView(views: [NSView(), perm, NSView()])
+        permWrap.orientation = .horizontal
+        permWrap.translatesAutoresizingMaskIntoConstraints = false
+        let body = NSStackView(views: [hero, infoWrap, permWrap, statusLabel])
+        body.orientation = .vertical
+        body.alignment = .centerX
+        body.spacing = 22
+        body.translatesAutoresizingMaskIntoConstraints = false
+        let scroll = NSScrollView()
+        DesignSystem.configureScrollView(scroll, bottomInset: 24)
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        let doc = DesignSystem.FlippedDocumentView()
+        doc.translatesAutoresizingMaskIntoConstraints = false
+        doc.addSubview(body)
+        scroll.documentView = doc
+        addSubview(scroll)
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: topAnchor),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            body.topAnchor.constraint(equalTo: doc.topAnchor, constant: 48),
+            body.leadingAnchor.constraint(equalTo: doc.leadingAnchor, constant: 30),
+            body.trailingAnchor.constraint(equalTo: doc.trailingAnchor, constant: -30),
+            body.bottomAnchor.constraint(equalTo: doc.bottomAnchor, constant: -24),
+            doc.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            doc.heightAnchor.constraint(greaterThanOrEqualTo: scroll.contentView.heightAnchor),
+        ])
     }
 
     @objc private func showDemoPopup() {
