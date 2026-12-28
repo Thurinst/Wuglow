@@ -42,6 +42,7 @@ jobs:
           TranslateApp/Data/MemoryMarkdown.swift \
               TranslateApp/Data/MemoryInjection.swift \
             TranslateApp/Data/UILogic.swift \
+          TranslateApp/Data/LexiconService.swift \
             TranslateApp/DeleteGuardUI.swift \
             TranslateApp/SoulIdentityViews.swift \
             TranslateApp/MemoryPanelWindow.swift \
