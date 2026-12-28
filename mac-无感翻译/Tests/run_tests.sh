@@ -52,3 +52,4 @@ if [ $? -ne 0 ]; then grep -E "error:" /tmp/glide-diag.log | head -30 | while IF
 exit "$status"
 
 # retrigger 2026-12-28 diag
+# retrigger2
