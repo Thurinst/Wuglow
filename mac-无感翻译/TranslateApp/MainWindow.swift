@@ -1182,6 +1182,10 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     }
 
     func showPage(_ page: SidebarPage) {
+        // 切页不改窗口大小：移出旧页/挂入新页时内容 fitting 尺寸变化会
+        // 触发 AppKit 自动缩放窗口（记忆页跌破 920 侧栏折叠、卡片挤压）。
+        // 保存切页前 frame，布局后若被改动则恢复，用户手动缩放不受影响。
+        let savedFrame = window?.frame
         currentPage = page
         // 非当前页移出层级而非仅隐藏：隐藏视图的约束仍参与布局，
         // 记忆页宽内容会持续挤压导航，切回其他页也不恢复（p2k 大 bug）。
@@ -1232,6 +1236,9 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
             view.layoutSubtreeIfNeeded()
             view.needsLayout = true
             view.layoutSubtreeIfNeeded()
+        }
+        if let savedFrame, let window, window.frame != savedFrame {
+            window.setFrame(savedFrame, display: false)
         }
         applySidebarCollapse()
         // 切页刷新对应数据（统计/记忆/设置与独立窗口同一数据源）

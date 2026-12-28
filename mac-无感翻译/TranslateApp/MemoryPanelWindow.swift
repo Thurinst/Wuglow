@@ -530,7 +530,7 @@ final class MemoryPanelWindowController: NSWindowController,
                 DesignSystem.truncatingLabel(
                     icon, font: .systemFont(ofSize: 18),
                     color: DesignSystem.accent),
-                DesignSystem.truncatingLabel(
+                DesignSystem.wrappingLabel(
                     name, font: .systemFont(ofSize: 14.5, weight: .semibold),
                     color: DesignSystem.protoText),
                 DesignSystem.mutedTextLabel(desc),
