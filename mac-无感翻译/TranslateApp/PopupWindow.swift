@@ -1,7 +1,7 @@
 import AppKit
 import AVFoundation
 
-/// 真实划词弹窗（方案 B 第一批 p2s + 方案 A 展开 p2y，2026-12-28）。
+/// 真实划词弹窗（方案 B 第一批 p2s + 方案 A 展开 p2y + p2z 收尾，2026-12-28）。
 /// Demo: wuglow-identity-memory-soul-prototype.html MD5 33ad1c9ab283e0128df8db5a0eff3355
 /// 默认态：340 宽（窄屏收缩）、padding 16×18、圆角 14、--card 实色+1px --border、
 /// 关闭钮绝对定位右上 10/12 22 圆、原文 19 粗、译文 14.5/1.6、操作行 .btn.small
