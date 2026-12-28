@@ -2,7 +2,7 @@ import AppKit
 
 /// 删除按钮：保持原图标与文字位置，不显示锁；
 /// 点击后弹确认框，用户确认才执行。
-final class GuardedDeleteButton: NSButton {
+final class GuardedDeleteButton: DesignSystem.PressablePlainButton {
     private let baseTitle: String
     var onConfirm: (() -> Void)?
     /// 兼容旧宿主回调；确认弹窗不再需要状态提示。
@@ -15,7 +15,7 @@ final class GuardedDeleteButton: NSButton {
         target = self
         action = #selector(mainTapped)
         isBordered = false
-        contentTintColor = .systemRed
+        contentTintColor = DesignSystem.protoRed
         font = compact ? DesignSystem.toolbarButtonFont
                        : DesignSystem.secondaryButtonFont
         if let symbol {
@@ -62,7 +62,7 @@ final class VersionLabelView: NSView {
             (build.isEmpty || build == short)
                 ? "版本 \(short)" : "版本 \(short)（\(build)）")
         label.font = DesignSystem.secondaryButtonFont
-        label.textColor = DesignSystem.secondaryText
+        label.textColor = DesignSystem.mutedText
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
         NSLayoutConstraint.activate([

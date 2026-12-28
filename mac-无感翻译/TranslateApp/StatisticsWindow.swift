@@ -17,7 +17,8 @@ private final class DrilldownRowView: DesignSystem.PressableRowView {
                         : DesignSystem.cardBackground)
         color.setFill()
         NSBezierPath(roundedRect: bounds.insetBy(dx: 0, dy: 1),
-                     xRadius: 6, yRadius: 6).fill()
+                     xRadius: DesignSystem.rowRadius,
+                     yRadius: DesignSystem.rowRadius).fill()
     }
     override func drawSelection(in dirtyRect: NSRect) { drawBackground(in: dirtyRect) }
 }
@@ -25,9 +26,9 @@ private final class DrilldownRowView: DesignSystem.PressableRowView {
 final class StatisticsWindowController: NSWindowController,
     NSTableViewDataSource, NSTableViewDelegate {
     private let ranges: [StatisticsRange] = [.today, .week, .month, .all]
-    private let rangeControl = NSSegmentedControl(
-        labels: ["今日", "本周", "本月", "累计"],
-        trackingMode: .selectOne, target: nil, action: nil)
+    // p2z 原型分段（替代系统灰胶囊），按下亮住
+    private let rangeControl = DesignSystem.ProtoSegmentedControl(
+        labels: ["今日", "本周", "本月", "累计"])
     private let footnoteLabel = NSTextField(labelWithString: "")
     private let distributionStack = NSStackView()
     private let heardStack = NSStackView()
@@ -480,7 +481,7 @@ final class StatisticsWindowController: NSWindowController,
             LongTextLayout.truncated(id == "text" ? item.text : item.detail,
                                      limit: 80),
             font: DesignSystem.secondaryButtonFont,
-            color: id == "text" ? DesignSystem.text : DesignSystem.secondaryText)
+            color: id == "text" ? DesignSystem.protoText : DesignSystem.mutedText)
         field.toolTip = item.text
         let cell = NSView()
         cell.translatesAutoresizingMaskIntoConstraints = false

@@ -1445,6 +1445,34 @@ check(PopupLogic.followUpContext(original: "brake", translation: "制动",
       explanation: "汽车制动", question: "为什么").contains("解释：汽车制动"),
       "popup followup carries context")
 
+// p2y 方案 A 展开：有译文才可展开，失败/加载展开区不出现
+check(PopupLogic.canExpand(hasResult: true)
+      && !PopupLogic.canExpand(hasResult: false),
+      "popup expand only with result")
+check(PopupLogic.expandSections(expanded: false, hasResult: true,
+                                hasAlternates: true).isEmpty,
+      "popup collapsed shows no expand sections")
+check(PopupLogic.expandSections(expanded: true, hasResult: false,
+                                hasAlternates: true).isEmpty,
+      "popup failed result shows no expand sections")
+check(PopupLogic.expandSections(expanded: true, hasResult: true,
+                                hasAlternates: false)
+      == [.explanation, .correction, .followUp],
+      "popup expand sections without alternates")
+check(PopupLogic.expandSections(expanded: true, hasResult: true,
+                                hasAlternates: true)
+      == [.explanation, .correction, .followUp, .alternates],
+      "popup expand sections with alternates")
+check(PopupLogic.isSwitchableAlternate(title: "Google 免费机翻（无需 Key）")
+      && PopupLogic.isSwitchableAlternate(title: "DeepL API")
+      && !PopupLogic.isSwitchableAlternate(title: "为什么这样译"),
+      "popup alternate switchable except why-row")
+check(PopupLogic.shortEngineName(title: "Google 免费机翻（无需 Key）") == "Google"
+      && PopupLogic.shortEngineName(title: "AI 大模型（OpenAI 兼容接口）") == "AI"
+      && PopupLogic.shortEngineName(title: "DeepL API") == "DeepL"
+      && PopupLogic.shortEngineName(title: "为什么这样译") == "为什么",
+      "popup alternate short engine names")
+
 check(SecretEditLogic.isConfigured(flag: true, legacyValue: nil)
       && SecretEditLogic.isConfigured(flag: false, legacyValue: "k")
       && SecretEditLogic.isConfigured(flag: nil, legacyValue: nil)
@@ -1535,6 +1563,33 @@ check(!SpeechRouting.shouldUseSystemVoice(text: "刹车", lang: "zh"),
       "chinese not forced by english word rule")
 check(!SpeechRouting.isSingleEnglishWord("brake."),
       "punctuated text not single word")
+
+// p2z TTS 回退可见：选 DeepSeek 却走系统须明示；单词强制/系统引擎不提示
+check(SpeechFallback.reason(engineIsDeepSeek: true, forceSystemWord: false,
+                            hasKey: false, textCount: 10) == .noKey,
+      "fallback no key surfaced")
+check(SpeechFallback.reason(engineIsDeepSeek: true, forceSystemWord: false,
+                            hasKey: true, textCount: 2001) == .textTooLong,
+      "fallback too long surfaced")
+check(SpeechFallback.reason(engineIsDeepSeek: true, forceSystemWord: true,
+                            hasKey: false, textCount: 5) == nil,
+      "fallback single word route not surfaced")
+check(SpeechFallback.reason(engineIsDeepSeek: false, forceSystemWord: false,
+                            hasKey: false, textCount: 10) == nil,
+      "fallback system engine not surfaced")
+check(SpeechFallback.reason(engineIsDeepSeek: true, forceSystemWord: false,
+                            hasKey: true, textCount: 100) == nil,
+      "fallback deepseek normal path nil")
+check(SpeechFallbackReason.requestFailed.userMessage.contains("系统语音")
+      && SpeechFallbackReason.playbackFailed.userMessage.contains("系统语音"),
+      "fallback messages name system voice")
+// p2z TTS 缓存统计文案：空/有缓存
+check(TTSCacheSummary.text(fileCount: 0, totalBytes: 0) == "暂无缓存音频",
+      "tts cache summary empty")
+check(TTSCacheSummary.text(fileCount: 3, totalBytes: 2_097_152)
+        .contains("3 段") && TTSCacheSummary.text(
+            fileCount: 3, totalBytes: 2_097_152).contains("2.0 MB"),
+      "tts cache summary count and size")
 
 print(failures == 0 ? "ALL PASS" : "\(failures) FAILURES")
 exit(failures == 0 ? 0 : 1)

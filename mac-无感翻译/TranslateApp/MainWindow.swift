@@ -238,12 +238,12 @@ private final class HistoryRowView: DesignSystem.PressableRowView {
                      yRadius: DesignSystem.rowRadius).fill()
     }
 }
-final class MainWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate, NSControlTextEditingDelegate, NSSearchFieldDelegate, NSTextViewDelegate {
+final class MainWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate, NSControlTextEditingDelegate, NSTextViewDelegate {
 
     private let inputView = NSTextView()
     private let outputView = NSTextView()
-    private let sourcePopup = NSPopUpButton()
-    private let targetPopup = NSPopUpButton()
+    private let sourcePopup = DesignSystem.ProtoPopUpButton()
+    private let targetPopup = DesignSystem.ProtoPopUpButton()
     private let statusLabel = DesignSystem.statusLabel()
     private let alternatesLabel = NSTextField(labelWithString: "")
     private let polishHintLabel = NSTextField(labelWithString: "")
@@ -257,7 +257,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     private let whyPanel = DesignSystem.DynamicColorView()
     private let whyLabel = NSTextField(labelWithString: "")
     private let historyTable = DesignSystem.PressableTableView()
-    private let searchField = NSSearchField()
+    private let searchField = NSTextField()
     private let historyCountLabel = NSTextField(labelWithString: "")
     private let inputPlaceholderLabel = PlaceholderLabel(string: "输入要翻译的文字…")
     private let outputPlaceholderLabel = PlaceholderLabel(string: "输入译文，会自动翻回原文…")
@@ -358,8 +358,8 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         searchField.placeholderString = "搜索历史记录…"
         searchField.font = .systemFont(ofSize: 13)
         searchField.delegate = self
-        searchField.translatesAutoresizingMaskIntoConstraints = false
-        searchField.heightAnchor.constraint(equalToConstant: 30).isActive = true
+        // p2z 原型圆角搜索框（替代 NSSearchField 系统胶囊）
+        let searchBox = DesignSystem.fieldContainer(searchField)
 
         let historyColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("HistoryColumn"))
         historyColumn.width = 160; historyColumn.minWidth = 80; historyColumn.maxWidth = 10000
@@ -451,12 +451,12 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         historyCountLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         historyCountLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        let historyStack = NSStackView(views: [searchField, tableScroll, historyToolbar, historyCountLabel])
+        let historyStack = NSStackView(views: [searchBox, tableScroll, historyToolbar, historyCountLabel])
         historyStack.orientation = .vertical
         historyStack.alignment = .leading
         historyStack.spacing = 8
         historyStack.translatesAutoresizingMaskIntoConstraints = false
-        historyStack.setCustomSpacing(10, after: searchField)
+        historyStack.setCustomSpacing(10, after: searchBox)
         historyStack.setCustomSpacing(12, after: tableScroll)
         historyStack.setCustomSpacing(6, after: historyToolbar)
         sidebarView.addSubview(historyStack)
@@ -466,7 +466,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
             historyStack.leadingAnchor.constraint(equalTo: sidebarView.leadingAnchor, constant: 14),
             historyStack.trailingAnchor.constraint(equalTo: sidebarView.trailingAnchor, constant: -14),
             historyStack.bottomAnchor.constraint(equalTo: sidebarView.bottomAnchor, constant: -14),
-            searchField.widthAnchor.constraint(equalTo: historyStack.widthAnchor),
+            searchBox.widthAnchor.constraint(equalTo: historyStack.widthAnchor),
             tableScroll.widthAnchor.constraint(equalTo: historyStack.widthAnchor),
             historyToolbar.widthAnchor.constraint(equalTo: historyStack.widthAnchor),
             historyCountLabel.widthAnchor.constraint(equalTo: historyStack.widthAnchor),
@@ -495,8 +495,8 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
             popup.heightAnchor.constraint(equalToConstant: 28).isActive = true
             popup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
-        let swapButton = NSButton(title: "⇄", target: self, action: #selector(swapLanguages))
-        swapButton.bezelStyle = .circular
+        let swapButton = DesignSystem.protoButton(
+            "⇄", small: true, target: self, action: #selector(swapLanguages))
         swapButton.font = .systemFont(ofSize: 14)
         swapButton.toolTip = "交换方向"
         swapButton.translatesAutoresizingMaskIntoConstraints = false
@@ -992,6 +992,13 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         pageContainer.wantsLayer = true
         pageContainer.dynamicBackground = DesignSystem.windowBackground
         window?.backgroundColor = DesignSystem.windowBackground
+        NotificationCenter.default.addObserver(
+            forName: .speechDidFallbackToSystem, object: nil, queue: .main
+        ) { [weak self] note in
+            if let msg = note.userInfo?["message"] as? String {
+                self?.setStatus(msg)
+            }
+        }
         NotificationCenter.default.addObserver(
             forName: Notification.Name("wuglow.showPage"), object: nil,
             queue: .main) { [weak self] note in

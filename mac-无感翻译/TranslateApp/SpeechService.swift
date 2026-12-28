@@ -1,6 +1,14 @@
 import AVFoundation
 import CryptoKit
 
+extension Notification.Name {
+    /// p2z 回退可见：DeepSeek 未能按所选引擎播放、改用系统语音时发出，
+    /// userInfo["message"] 为明示文案；弹窗/主窗口/设置状态行据此显示，
+    /// 不再静默切换发音体系。
+    static let speechDidFallbackToSystem =
+        Notification.Name("com.pudding.wuganfanyi.speechFallback")
+}
+
 /// 全局共享朗读器：系统语音（AVSpeechSynthesizer）与 DeepSeek 官方 TTS 二选一。
 /// 朗读统计按喇叭点击次数计（用户 2026-12-21 定）：手动点击即记录，
 /// 不论播放完成/打断；自动朗读与预热/试听非点击不计。
@@ -28,6 +36,50 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
     // p2v DeepSeek 已合成音频缓存（内存+落盘）：生成式 TTS 每次重新
     // 合成发音会漂移（brake 每次读法不同），同文本同音色复用同一份
     private var ttsMemoryCache: [String: Data] = [:]
+
+    /// 回退明示（主线程发通知，界面状态行显示本次实际来源）
+    private func surfaceFallback(_ reason: SpeechFallbackReason) {
+        guard reason.shouldSurface else { return }
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(
+                name: .speechDidFallbackToSystem, object: nil,
+                userInfo: ["message": reason.userMessage,
+                           "reason": reason.rawValue])
+        }
+    }
+
+    /// p2z 缓存失效入口：统计落盘缓存（文件数/字节），设置页展示。
+    func ttsCacheStats() -> (fileCount: Int, totalBytes: Int64) {
+        guard let dir = ttsCacheURL(key: "x")?.deletingLastPathComponent(),
+              let files = try? FileManager.default.contentsOfDirectory(
+                at: dir, includingPropertiesForKeys: [.fileSizeKey])
+        else { return (0, 0) }
+        let wavs = files.filter { $0.pathExtension == "wav" }
+        let bytes = wavs.reduce(Int64(0)) {
+            $0 + Int64((try? $1.resourceValues(
+                forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+        }
+        return (wavs.count, bytes)
+    }
+
+    /// 清除全部 DeepSeek 缓存音频（内存+落盘）：首次合成若读错，
+    /// 清除后下次朗读重新合成（联网收费），不再长期复用错误音频。
+    /// 返回删除的落盘文件数；不影响历史/记忆/计数。
+    @discardableResult
+    func clearTTSCache() -> Int {
+        ttsMemoryCache.removeAll()
+        guard let dir = ttsCacheURL(key: "x")?.deletingLastPathComponent(),
+              let files = try? FileManager.default.contentsOfDirectory(
+                at: dir, includingPropertiesForKeys: nil)
+        else { return 0 }
+        var removed = 0
+        for f in files where f.pathExtension == "wav" {
+            if (try? FileManager.default.removeItem(at: f)) != nil {
+                removed += 1
+            }
+        }
+        return removed
+    }
 
     private struct PendingPlayback {
         let utterance: AVSpeechUtterance? // 系统语音才有；DeepSeek 为 nil
@@ -148,6 +200,7 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
                 guard let self, self.generation == gen, self.gate.isActive(id: id)
                 else { return }
                 if let data, self.playAudio(data) { return }
+                self.surfaceFallback(.previewFailed)
                 self.speakWithSystemVoice(sample, language: "zh-CN",
                                           voiceIdentifier: nil, gateID: id)
             }
@@ -213,6 +266,13 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
             && !settings.resolvedDeepSeekTTSKey.isEmpty
         // 缓存键语言带口音 locale：切口音不复用另一口音请求过的音频
         let cacheLang = lang == "en" ? settings.englishAccent.locale : lang
+        // p2z：选了 DeepSeek 却因无 Key/超长走系统语音 = 回退，须明示；
+        // 单词强制系统语音是既定路线（设置页已说明），不发提示
+        let upfrontFallback = SpeechFallback.reason(
+            engineIsDeepSeek: settings.speechEngine == "deepseek",
+            forceSystemWord: forceSystem,
+            hasKey: !settings.resolvedDeepSeekTTSKey.isEmpty,
+            textCount: normalized.count)
         let gen = generation
         scheduleStart(id: id, afterCancellingSystem: hadSystemUtterance) { [weak self] in
             guard let self, self.gate.isActive(id: id) else { return }
@@ -243,6 +303,9 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
                             return
                         }
                         self.pending = nil
+                        // p2z 回退可见：有音频却播不出 vs 请求失败分开明示
+                        self.surfaceFallback(retryData != nil
+                            ? .playbackFailed : .requestFailed)
                         self.speakWithSystemVoice(
                             normalized, language: language, voiceIdentifier: nil,
                             kind: kind, trigger: trigger, entry: entry, gateID: id)
@@ -250,6 +313,9 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
                     return
                 }
             } else {
+                if let upfrontFallback {
+                    self.surfaceFallback(upfrontFallback)
+                }
                 self.speakWithSystemVoice(
                     normalized, language: language, voiceIdentifier: nil,
                     kind: kind, trigger: trigger, entry: entry, gateID: id)

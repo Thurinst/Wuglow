@@ -2,7 +2,7 @@ import AppKit
 import ServiceManagement
 
 /// 快捷键录制按钮：点一下进入录制，再按任意组合键即保存（Esc 取消）
-private final class HotkeyRecordButton: NSButton {
+private final class HotkeyRecordButton: DesignSystem.ProtoButton {
     var hotkeyAction: HotkeyAction = .selection
     private var monitor: Any?
     private var recording = false
@@ -11,7 +11,8 @@ private final class HotkeyRecordButton: NSButton {
         hotkeyAction = action
         target = self
         self.action = #selector(startRecording)
-        bezelStyle = .rounded
+        isBordered = false
+        smallBtn = true
         font = .systemFont(ofSize: 13, weight: .semibold)
         translatesAutoresizingMaskIntoConstraints = false
         widthAnchor.constraint(equalToConstant: 140).isActive = true
@@ -74,23 +75,23 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private let clipboardWatchCheck = DesignSystem.ProtoSwitch()
     private let autoSpeakCheck = DesignSystem.ProtoSwitch()
     // 朗读音色：中英文分开选，第一项「系统默认」（identifier=nil），其余与 popup 顺序一一对应
-    private let chineseVoicePopup = NSPopUpButton()
-    private let englishVoicePopup = NSPopUpButton()
+    private let chineseVoicePopup = DesignSystem.ProtoPopUpButton()
+    private let englishVoicePopup = DesignSystem.ProtoPopUpButton()
     // p2x 英文发音口音：美式 en-US（默认）/ 英式 en-GB
-    private let englishAccentPopup = NSPopUpButton()
+    private let englishAccentPopup = DesignSystem.ProtoPopUpButton()
     private var appliedAccent: EnglishAccent = .american
     private var chineseVoiceIDs: [String?] = [nil]
     private var englishVoiceIDs: [String?] = [nil]
     // 朗读引擎：系统语音 / DeepSeek 官方 TTS（stella 女声 / tide 男声）
-    private let speechEnginePopup = NSPopUpButton()
-    private let deepSeekVoicePopup = NSPopUpButton()
+    private let speechEnginePopup = DesignSystem.ProtoPopUpButton()
+    private let deepSeekVoicePopup = DesignSystem.ProtoPopUpButton()
     private let deepSeekKeyField = NSSecureTextField(string: "")
     private let showOriginalCheck = DesignSystem.ProtoSwitch()
     private let popupExplainCheck = DesignSystem.ProtoSwitch()
     private let clipboardCheck = DesignSystem.ProtoSwitch()
 
     // MARK: 翻译服务
-    private let enginePopup = NSPopUpButton()
+    private let enginePopup = DesignSystem.ProtoPopUpButton()
     private let googleCheck = DesignSystem.ProtoSwitch()
     private let deepLCheck = DesignSystem.ProtoSwitch()
     private let aiCheck = DesignSystem.ProtoSwitch()
@@ -98,7 +99,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private let apiKeyField = NSSecureTextField(string: "")
     private let modelField = NSTextField(string: "")
     private let deepLKeyField = NSSecureTextField(string: "")
-    private let targetPopup = NSPopUpButton()
+    private let targetPopup = DesignSystem.ProtoPopUpButton()
 
     // MARK: 快捷键
     private var hotkeyButtons: [HotkeyRecordButton] = []
@@ -112,11 +113,14 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     // 留空保持原 Key 不变，绝不因未读而把已存 Key 清掉。
     private var dirtySecrets: Set<String> = []
     private var loadedSecrets: [String: String] = [:]
-    private let revealSecretsBtn = NSButton(
-        title: "显示/编辑已保存的 Key（需钥匙串授权）", target: nil, action: nil)
+    private let revealSecretsBtn = DesignSystem.protoButton(
+        "显示/编辑已保存的 Key（需钥匙串授权）", small: true)
     private let secretStatusLabel = NSTextField(labelWithString: "")
     // 朗读动态行（§4.9）：没添加 DeepSeek Key 时整行不出现
     private var speechEngineRow: NSView?
+    // p2z TTS 缓存失效入口 + 回退明示状态行
+    private let ttsCacheLabel = DesignSystem.mutedTextLabel("")
+    private let speechStatusLabel = DesignSystem.mutedTextLabel("")
     private var deepSeekVoiceRow: NSView?
     private var deepSeekHintLabel: NSTextField?
     /// 嵌入侧边栏壳时取内容视图（独立窗口仍可用）
@@ -153,7 +157,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private func hint(_ s: String) -> NSTextField {
         let l = NSTextField(labelWithString: s)
         l.font = .systemFont(ofSize: 11)
-        l.textColor = .secondaryLabelColor
+        l.textColor = DesignSystem.mutedText
         l.lineBreakMode = .byWordWrapping
         l.usesSingleLineMode = false
         l.cell?.wraps = true
@@ -166,10 +170,13 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
 
     /// 字段行：左标签、右控件固定右列顶对齐（与 set-row 同骨架），
     /// 控件宽度首选 340、窄窗可收缩，位置不跟标签长短跑
-    private func row(_ title: String, _ view: NSView) -> NSView {
+    private func row(_ title: String, _ rawView: NSView) -> NSView {
         let label = DesignSystem.truncatingLabel(
             title, font: .systemFont(ofSize: 13.5, weight: .semibold),
             color: DesignSystem.protoText)
+        // p2z 输入框走原型圆角容器，不露系统 bezel 直角框
+        let view = (rawView as? NSTextField).map {
+            DesignSystem.fieldContainer($0) } ?? rawView
         view.translatesAutoresizingMaskIntoConstraints = false
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let container = NSView()
@@ -305,7 +312,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         aiAssistSwitch.isEnabled = false
         aiAssistSwitch.state = .off
 
-        func fillVoicePopup(_ popup: NSPopUpButton, prefix: String) -> [String?] {
+        func fillVoicePopup(_ popup: DesignSystem.ProtoPopUpButton, prefix: String) -> [String?] {
             popup.removeAllItems()
             popup.addItem(withTitle: "系统默认")
             var ids: [String?] = [nil]
@@ -327,12 +334,12 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         appliedAccent = TranslateSettings.shared.englishAccent
         refillEnglishVoicePopup(accent: appliedAccent,
                                 selecting: TranslateSettings.shared.englishVoiceID)
-        let chinesePreviewBtn = NSButton(
-            title: "试听", target: self, action: #selector(previewChineseVoice))
-        chinesePreviewBtn.bezelStyle = .rounded
-        let englishPreviewBtn = NSButton(
-            title: "试听", target: self, action: #selector(previewEnglishVoice))
-        englishPreviewBtn.bezelStyle = .rounded
+        let chinesePreviewBtn = DesignSystem.protoButton(
+            "试听", small: true, target: self,
+            action: #selector(previewChineseVoice))
+        let englishPreviewBtn = DesignSystem.protoButton(
+            "试听", small: true, target: self,
+            action: #selector(previewEnglishVoice))
         speechEnginePopup.addItems(
             withTitles: ["系统语音（离线免费）", "DeepSeek 语音（联网收费）"])
         speechEnginePopup.target = self
@@ -342,9 +349,9 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         deepSeekVoicePopup.target = self
         deepSeekVoicePopup.action = #selector(saveAll)
         DesignSystem.flexibleWidth(deepSeekVoicePopup, preferred: 300)
-        let deepSeekPreviewBtn = NSButton(
-            title: "试听", target: self, action: #selector(previewDeepSeekVoice))
-        deepSeekPreviewBtn.bezelStyle = .rounded
+        let deepSeekPreviewBtn = DesignSystem.protoButton(
+            "试听", small: true, target: self,
+            action: #selector(previewDeepSeekVoice))
         DesignSystem.flexibleWidth(deepSeekKeyField, preferred: 300)
         // 原型朗读行：标题+说明左、控件组固定右列顶对齐
         func controlGroup(_ views: [NSView]) -> NSStackView {
@@ -395,11 +402,10 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         for f in [apiKeyField, deepLKeyField, deepSeekKeyField] {
             f.delegate = self
         }
-        revealSecretsBtn.bezelStyle = .rounded
         revealSecretsBtn.target = self
         revealSecretsBtn.action = #selector(revealSecrets)
         secretStatusLabel.font = .systemFont(ofSize: 12)
-        secretStatusLabel.textColor = .secondaryLabelColor
+        secretStatusLabel.textColor = DesignSystem.mutedText
         secretStatusLabel.lineBreakMode = .byWordWrapping
         secretStatusLabel.maximumNumberOfLines = 0
         secretStatusLabel.setContentCompressionResistancePriority(
@@ -478,8 +484,8 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
                        "每次划词翻译都保存到历史记录", recordHistoryCheck),
                 setRow("弹窗里同时显示原文", "", showOriginalCheck),
                 setRow("弹窗里翻译+解释同时呈现",
-                       "需配置 AI 引擎；Google/DeepL 机翻不生成解释，"
-                       + "弹窗里也可点「解释」临时开关。",
+                       "需配置 AI 引擎；打开后弹窗点「···」展开自动生成解释，"
+                       + "关闭则展开后手动点「生成解释」。Google/DeepL 机翻不生成解释。",
                        popupExplainCheck),
                 setRow("Cmd+C 兜底",
                        "辅助功能读不到时用 Cmd+C 兜底核对选区（推荐开）",
@@ -534,6 +540,15 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
                 deepSeekVoiceRow!,
                 setRow("翻译完成后自动朗读译文",
                        "自动朗读单独统计，不冒充手动点击", autoSpeakCheck),
+                setRow("DeepSeek 音频缓存",
+                       "已合成音频会缓存复用、发音一致；若某段首次合成"
+                       + "读错，清除后下次朗读重新合成（联网收费）。"
+                       + "清除不影响历史、记忆与统计。",
+                       DesignSystem.protoButton(
+                           "清除缓存重新合成", small: true, danger: true,
+                           target: self, action: #selector(clearTTSCache))),
+                ttsCacheLabel,
+                speechStatusLabel,
             ]),
             settingsCard("本地自动记忆", badge: "运行中 · 默认开", [
                 DesignSystem.mutedTextLabel(
@@ -610,10 +625,9 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             settingsCard("快捷键", hotkeyViews),
         ]
 
-        let saveBtn = NSButton(
-            title: "保存 Key 与服务设置", target: self,
+        let saveBtn = DesignSystem.protoButton(
+            "保存 Key 与服务设置", primary: true, target: self,
             action: #selector(saveAll))
-        saveBtn.bezelStyle = .rounded
         saveBtn.keyEquivalent = "\r"
         let saveSpacer = NSView()
         saveSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -670,6 +684,41 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         }
         DesignSystem.preventIntrinsicStretch(stack)
         rootView = container
+        refreshTTSCacheLabel()
+        // p2z 回退明示：试听/朗读改用系统语音时状态行写明实际来源
+        NotificationCenter.default.addObserver(
+            forName: .speechDidFallbackToSystem, object: nil, queue: .main
+        ) { [weak self] note in
+            if let msg = note.userInfo?["message"] as? String {
+                self?.speechStatusLabel.stringValue = msg
+            }
+        }
+    }
+
+    private func refreshTTSCacheLabel() {
+        let stats = SpeechService.shared.ttsCacheStats()
+        ttsCacheLabel.stringValue = TTSCacheSummary.text(
+            fileCount: stats.fileCount, totalBytes: stats.totalBytes)
+    }
+
+    @objc private func clearTTSCache() {
+        let stats = SpeechService.shared.ttsCacheStats()
+        guard stats.fileCount > 0 else {
+            speechStatusLabel.stringValue = "暂无缓存音频，无需清除。"
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "清除 DeepSeek 音频缓存？"
+        alert.informativeText = "将删除已缓存的 \(stats.fileCount) 段音频。"
+            + "下次朗读同文本会重新合成（联网收费），发音可能与之前不同。"
+            + "历史、记忆与统计不受影响。"
+        alert.addButton(withTitle: "清除缓存")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let removed = SpeechService.shared.clearTTSCache()
+        refreshTTSCacheLabel()
+        speechStatusLabel.stringValue =
+            "已清除 \(removed) 段缓存音频，下次朗读将重新合成。"
     }
 
     /// AI 辅助记忆规划中：只说明，不伪装已实现、不发请求
@@ -695,7 +744,10 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
               + "输入新的 App bundle id 后点「添加排除」。"
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
         field.placeholderString = "如 com.example.app"
-        alert.accessoryView = field
+        let fieldBox = DesignSystem.fieldContainer(field)
+        fieldBox.translatesAutoresizingMaskIntoConstraints = true
+        fieldBox.frame = NSRect(x: 0, y: 0, width: 320, height: 30)
+        alert.accessoryView = fieldBox
         alert.addButton(withTitle: "添加排除")
         alert.addButton(withTitle: "取消")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -774,6 +826,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             memoryRetrievalSwitch.state = settings.retrievalEnabled ? .on : .off
         }
         updateFieldVisibility()
+        refreshTTSCacheLabel()
     }
 
     private func updateFieldVisibility() {
@@ -935,6 +988,9 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         deepSeekKeyField.placeholderString = ph(
             s.isSecretConfigured(account: "deepSeekTTSKey",
                                  legacyKey: "deepSeekTTSKey"))
+        for f in [apiKeyField, deepLKeyField, deepSeekKeyField] {
+            DesignSystem.stylePlaceholder(f)
+        }
     }
 
     /// 只有用户输入过、或读回后改动过的字段才写钥匙串；

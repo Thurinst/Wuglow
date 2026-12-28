@@ -110,7 +110,7 @@ private func pin(_ page: NSView, in host: NSView) {
 
 final class SoulPageView: NSView {
     private var prefs = SoulPreferences.default
-    private var segs: [String: NSSegmentedControl] = [:]
+    private var segs: [String: DesignSystem.ProtoSegmentedControl] = [:]
     private var switches: [String: DesignSystem.ProtoSwitch] = [:]
     private let previewLabel = wrappingLabel(
         "", font: .systemFont(ofSize: 13), color: DesignSystem.protoText)
@@ -164,9 +164,9 @@ final class SoulPageView: NSView {
     }
 
     private func segRow(_ item: (String, String, String, String, String)) -> NSView {
-        let seg = NSSegmentedControl(labels: [item.3, item.4],
-                                     trackingMode: .selectOne,
-                                     target: self, action: #selector(segChanged(_:)))
+        let seg = DesignSystem.ProtoSegmentedControl(labels: [item.3, item.4])
+        seg.target = self
+        seg.action = #selector(segChanged(_:))
         seg.identifier = NSUserInterfaceItemIdentifier(item.0)
         seg.selectedSegment = prefs.value(for: item.0) ? 1 : 0
         seg.segmentDistribution = .fillEqually
@@ -258,7 +258,7 @@ final class SoulPageView: NSView {
         }
     }
 
-    @objc private func segChanged(_ sender: NSSegmentedControl) {
+    @objc private func segChanged(_ sender: DesignSystem.ProtoSegmentedControl) {
         guard let field = sender.identifier?.rawValue else { return }
         prefs.setValue(sender.selectedSegment == 1, for: field)
         save()
@@ -707,7 +707,7 @@ final class FeaturePageView: NSView {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"]
             as? String ?? "未知"
         let ver = DesignSystem.mutedTextLabel(
-            "版本 \(v)（开发版 · 开发包 2.3.0-p2x）· Personal AI Translation Assistant",
+            "版本 \(v)（开发版 · 开发包 2.3.0-p2z）· Personal AI Translation Assistant",
             size: 13.5)
         ver.alignment = .center
         let desc = DesignSystem.mutedTextLabel(

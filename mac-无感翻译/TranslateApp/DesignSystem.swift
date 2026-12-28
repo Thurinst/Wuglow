@@ -126,7 +126,8 @@ enum DesignSystem {
             let on = state == .on
             let track = NSRect(x: 0.5, y: 0.5, width: 43, height: 25)
             let path = NSBezierPath(roundedRect: track, xRadius: 12.5, yRadius: 12.5)
-            (on ? protoGreen : card2Background)
+            (isPressed ? pressedBackground
+                        : (on ? protoGreen : card2Background))
                 .withAlphaComponent(isEnabled ? 1 : 0.45).setFill()
             path.fill()
             if !on {
@@ -159,7 +160,12 @@ enum DesignSystem {
             state = state == .on ? .off : .on
             if let action { NSApp.sendAction(action, to: target, from: self) }
         }
-        override func mouseDown(with event: NSEvent) { toggle() }
+        private var isPressed = false { didSet { needsDisplay = true } }
+        override func mouseDown(with event: NSEvent) {
+            guard isEnabled else { return }
+            isPressed = true; displayIfNeeded(); toggle()
+        }
+        override func mouseUp(with event: NSEvent) { isPressed = false }
         override func keyDown(with event: NSEvent) {
             if event.keyCode == 49 || event.keyCode == 36 { toggle() }
             else { super.keyDown(with: event) }
@@ -341,6 +347,295 @@ enum DesignSystem {
         b.setContentCompressionResistancePriority(.required, for: .horizontal)
         return b
     }
+
+    /// p2z 按下动效覆盖：无边框图标/文字按钮（历史工具栏、删除、
+    /// 弹窗关闭、划词「译」）按下 accent 浅底亮住、松开恢复，
+    /// 与 ProtoButton 同口径，不再只有系统高亮或无反馈。
+    class PressablePlainButton: NSButton {
+        private(set) var isPressed = false {
+            didSet { needsDisplay = true }
+        }
+        override func mouseDown(with event: NSEvent) {
+            guard isEnabled else { super.mouseDown(with: event); return }
+            isPressed = true
+            displayIfNeeded()
+            super.mouseDown(with: event)
+            isPressed = false
+        }
+        override func draw(_ dirtyRect: NSRect) {
+            if isPressed || isHighlighted {
+                pressedBackground.setFill()
+                NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5),
+                             xRadius: smallRadius,
+                             yRadius: smallRadius).fill()
+            }
+            super.draw(dirtyRect)
+        }
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance(); needsDisplay = true
+        }
+    }
+
+    /// p2z 原型分段控件：替代 NSSegmentedControl 系统灰胶囊。
+    /// card2 轨 + 选中 accent 填充 + 按下亮住；接口与旧用法对齐
+    /// （labels/selectedSegment/target/action/identifier）。
+    final class ProtoSegmentedControl: NSControl {
+        let labels: [String]
+        var segmentDistribution: NSSegmentedControl.SegmentDistribution
+            = .fillEqually
+        var selectedSegment: Int = 0 {
+            didSet {
+                needsDisplay = true
+                setAccessibilityValue(selectedSegment)
+            }
+        }
+        private var pressedSegment: Int? {
+            didSet { needsDisplay = true }
+        }
+        init(labels: [String]) {
+            self.labels = labels
+            super.init(frame: .zero)
+            translatesAutoresizingMaskIntoConstraints = false
+            setAccessibilityRole(.radioGroup)
+            setAccessibilityValue(0)
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) 未实现") }
+        override var intrinsicContentSize: NSSize {
+            let w = labels.reduce(CGFloat(0)) {
+                $0 + ($1 as NSString).size(withAttributes: [
+                    .font: NSFont.systemFont(ofSize: 13, weight: .semibold)
+                ]).width + 30
+            }
+            return NSSize(width: max(160, w), height: 30)
+        }
+        override var acceptsFirstResponder: Bool { isEnabled }
+        override func draw(_ dirtyRect: NSRect) {
+            let alpha: CGFloat = isEnabled ? 1 : 0.45
+            let track = bounds.insetBy(dx: 0.5, dy: 0.5)
+            let trackPath = NSBezierPath(
+                roundedRect: track, xRadius: controlRadius,
+                yRadius: controlRadius)
+            card2Background.withAlphaComponent(alpha).setFill()
+            trackPath.fill()
+            protoBorder.withAlphaComponent(alpha).setStroke()
+            trackPath.lineWidth = hairlineWidth; trackPath.stroke()
+            guard !labels.isEmpty else { return }
+            let segW = bounds.width / CGFloat(labels.count)
+            for (i, label) in labels.enumerated() {
+                let rect = NSRect(x: CGFloat(i) * segW + 2, y: 2,
+                                  width: segW - 4, height: bounds.height - 4)
+                if i == selectedSegment || i == pressedSegment {
+                    (i == pressedSegment && i != selectedSegment
+                        ? pressedBackground : accent)
+                        .withAlphaComponent(alpha).setFill()
+                    NSBezierPath(roundedRect: rect,
+                                 xRadius: smallRadius,
+                                 yRadius: smallRadius).fill()
+                }
+                let color = (i == selectedSegment
+                    ? NSColor.white : protoText).withAlphaComponent(alpha)
+                let attrs: [NSAttributedString.Key: Any] = [
+                    .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
+                    .foregroundColor: color]
+                let size = (label as NSString).size(withAttributes: attrs)
+                (label as NSString).draw(
+                    at: NSPoint(x: rect.midX - size.width / 2,
+                                y: rect.midY - size.height / 2),
+                    withAttributes: attrs)
+            }
+            if window?.firstResponder === self {
+                accent.setStroke()
+                let ring = NSBezierPath(
+                    roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5),
+                    xRadius: controlRadius, yRadius: controlRadius)
+                ring.lineWidth = 2; ring.stroke()
+            }
+        }
+        private func segment(at point: NSPoint) -> Int? {
+            guard !labels.isEmpty, bounds.contains(point) else { return nil }
+            return min(labels.count - 1,
+                       max(0, Int(point.x / (bounds.width
+                                             / CGFloat(labels.count)))))
+        }
+        override func mouseDown(with event: NSEvent) {
+            guard isEnabled,
+                  let i = segment(at: convert(event.locationInWindow,
+                                              from: nil)) else { return }
+            pressedSegment = i
+            displayIfNeeded()
+            if i != selectedSegment {
+                selectedSegment = i
+                if let action { NSApp.sendAction(action, to: target, from: self) }
+            }
+        }
+        override func mouseUp(with event: NSEvent) { pressedSegment = nil }
+        override func keyDown(with event: NSEvent) {
+            // ←/→ 切换分段，键盘可达
+            if event.keyCode == 123 || event.keyCode == 124 {
+                let next = min(labels.count - 1, max(0, selectedSegment
+                    + (event.keyCode == 124 ? 1 : -1)))
+                if next != selectedSegment {
+                    selectedSegment = next
+                    if let action {
+                        NSApp.sendAction(action, to: target, from: self)
+                    }
+                }
+            } else { super.keyDown(with: event) }
+        }
+        override func becomeFirstResponder() -> Bool {
+            needsDisplay = true; return super.becomeFirstResponder()
+        }
+        override func resignFirstResponder() -> Bool {
+            needsDisplay = true; return super.resignFirstResponder()
+        }
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance(); needsDisplay = true
+        }
+    }
+
+    /// p2z 原型下拉：替代 NSPopUpButton 系统灰 bezel（直角感/系统色）。
+    /// 自绘 card2 底 + 细描边 + controlRadius + ⌄，按下亮住；
+    /// 菜单仍走 NSPopUpButton 原生弹出，不改选择语义。
+    final class ProtoPopUpButton: NSPopUpButton {
+        private(set) var isPressed = false {
+            didSet { needsDisplay = true }
+        }
+        override var intrinsicContentSize: NSSize {
+            let w = (title as NSString).size(withAttributes: [
+                .font: font ?? .systemFont(ofSize: 13)]).width
+            return NSSize(width: max(96, ceil(w) + 42), height: 30)
+        }
+        override func mouseDown(with event: NSEvent) {
+            guard isEnabled else { super.mouseDown(with: event); return }
+            isPressed = true
+            displayIfNeeded()
+            super.mouseDown(with: event) // 原生菜单 tracking，选完返回
+            isPressed = false
+            needsDisplay = true
+        }
+        override func selectItem(at index: Int) {
+            super.selectItem(at: index); needsDisplay = true
+            invalidateIntrinsicContentSize()
+        }
+        override func addItems(withTitles itemTitles: [String]) {
+            super.addItems(withTitles: itemTitles); needsDisplay = true
+            invalidateIntrinsicContentSize()
+        }
+        override func removeAllItems() {
+            super.removeAllItems(); needsDisplay = true
+            invalidateIntrinsicContentSize()
+        }
+        override func draw(_ dirtyRect: NSRect) {
+            let alpha: CGFloat = isEnabled ? 1 : 0.45
+            let r = bounds.insetBy(dx: 0.5, dy: 0.5)
+            let path = NSBezierPath(roundedRect: r,
+                                    xRadius: controlRadius,
+                                    yRadius: controlRadius)
+            ((isPressed || isHighlighted)
+                ? pressedBackground : card2Background)
+                .withAlphaComponent(alpha).setFill()
+            path.fill()
+            protoBorder.withAlphaComponent(alpha).setStroke()
+            path.lineWidth = hairlineWidth; path.stroke()
+            let f = font ?? .systemFont(ofSize: 13)
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: f,
+                .foregroundColor: protoText.withAlphaComponent(alpha)]
+            let chevron = "⌄"
+            let cSize = (chevron as NSString).size(withAttributes: [
+                .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
+                .foregroundColor: mutedText.withAlphaComponent(alpha)])
+            let maxTextW = max(0, bounds.width - 26 - cSize.width)
+            var text = title
+            while !text.isEmpty,
+                  (text as NSString).size(withAttributes: attrs).width
+                    > maxTextW {
+                text = String(text.dropLast())
+            }
+            if text.count < title.count, text.count > 1 {
+                text = String(text.dropLast()) + "…"
+            }
+            let tSize = (text as NSString).size(withAttributes: attrs)
+            (text as NSString).draw(
+                at: NSPoint(x: 10, y: (bounds.height - tSize.height) / 2),
+                withAttributes: attrs)
+            (chevron as NSString).draw(
+                at: NSPoint(x: bounds.width - 10 - cSize.width,
+                            y: (bounds.height - cSize.height) / 2 + 2),
+                withAttributes: [
+                    .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
+                    .foregroundColor: mutedText.withAlphaComponent(alpha)])
+            if window?.firstResponder === self {
+                accent.setStroke()
+                let ring = NSBezierPath(roundedRect: r,
+                                        xRadius: controlRadius,
+                                        yRadius: controlRadius)
+                ring.lineWidth = 2; ring.stroke()
+            }
+        }
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance(); needsDisplay = true
+        }
+    }
+
+    /// p2z 原型输入框容器：替代 NSTextField 系统 bezel 直角框。
+    /// DynamicColorView 圆角内框（input 底 + protoBorder 细描边，
+    /// 深浅色动态）+ 无边框透明字段内嵌；字段本身引用不变，
+    /// delegate/placeholder/取值照旧。placeholder 色在包装时按
+    /// 当前 placeholderString 定版，之后改 placeholder 须同步
+    /// attributedPlaceholder（见 stylePlaceholder）。
+    static func stylePlaceholder(_ field: NSTextField) {
+        guard let ph = field.placeholderString, !ph.isEmpty else { return }
+        field.placeholderAttributedString = NSAttributedString(
+            string: ph,
+            attributes: [.font: field.font ?? .systemFont(ofSize: 13),
+                         .foregroundColor: faintText])
+    }
+    static func fieldContainer(_ field: NSTextField,
+                               height: CGFloat = 30) -> NSView {
+        let box = DynamicColorView(); box.wantsLayer = true
+        box.dynamicBackground = inputBackground
+        box.dynamicBorder = protoBorder
+        box.layer?.borderWidth = hairlineWidth
+        box.layer?.cornerRadius = innerRadius
+        box.layer?.masksToBounds = true
+        box.translatesAutoresizingMaskIntoConstraints = false
+        field.isBordered = false
+        field.drawsBackground = false
+        field.backgroundColor = .clear
+        field.textColor = protoText
+        field.focusRingType = .none
+        if field.font == nil { field.font = .systemFont(ofSize: 13) }
+        stylePlaceholder(field)
+        field.translatesAutoresizingMaskIntoConstraints = false
+        field.setContentCompressionResistancePriority(
+            .defaultLow, for: .horizontal)
+        box.addSubview(field)
+        NSLayoutConstraint.activate([
+            field.leadingAnchor.constraint(
+                equalTo: box.leadingAnchor, constant: 10),
+            field.trailingAnchor.constraint(
+                equalTo: box.trailingAnchor, constant: -10),
+            field.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+            box.heightAnchor.constraint(equalToConstant: height),
+        ])
+        box.setContentCompressionResistancePriority(
+            .defaultLow, for: .horizontal)
+        return box
+    }
+
+    /// 无目标原型按钮（属性声明用，target/action 之后再接）
+    static func protoButton(_ title: String, primary: Bool = false,
+                            small: Bool = true) -> NSButton {
+        let b = ProtoButton(title: title, target: nil, action: nil)
+        b.primary = primary; b.smallBtn = small
+        b.isBordered = false
+        b.font = .systemFont(ofSize: small ? 12.5 : 13, weight: .semibold)
+        b.translatesAutoresizingMaskIntoConstraints = false
+        b.setContentHuggingPriority(.required, for: .horizontal)
+        b.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return b
+    }
     static func chip(_ text: String, accentChip: Bool = false) -> NSView {
         // 同 badge：容器动态色+标签居中，修文字靠上与深浅色冻结
         let box = DynamicColorView(); box.wantsLayer = true
@@ -447,7 +742,7 @@ enum DesignSystem {
         for v in views {
             // 按钮/开关/分段/下拉按固有宽靠左，绝不被 vStack 拉满宽
             // （p2q「管理名单」满宽根因）；卡片/标签/滚动区才满宽
-            if v is NSButton || v is ProtoSwitch || v is NSSegmentedControl
+            if v is NSButton || v is ProtoSwitch || v is ProtoSegmentedControl
                 || v is NSPopUpButton { continue }
             v.widthAnchor.constraint(equalTo: st.widthAnchor).isActive = true
         }
@@ -481,14 +776,14 @@ enum DesignSystem {
     static var toolbarButtonFont: NSFont { .systemFont(ofSize: 11) }
 
     // MARK: 颜色（全部语义色，深浅色自动适配）
-    static var text: NSColor { .labelColor }
-    static var secondaryText: NSColor { .secondaryLabelColor }
-    static var tertiaryText: NSColor { .tertiaryLabelColor }
+    static var text: NSColor { protoText }
+    static var secondaryText: NSColor { mutedText }
+    static var tertiaryText: NSColor { faintText }
     static var accent: NSColor { NSColor(red: 0.04, green: 0.52, blue: 1, alpha: 1) } // 原型 --accent #0a84ff
-    static var accentText: NSColor { .selectedMenuItemTextColor }
-    static var separator: NSColor { .separatorColor }
+    static var accentText: NSColor { .white }
+    static var separator: NSColor { protoBorder }
     /// 错误语义色：只用于翻译失败等错误状态
-    static var error: NSColor { .systemRed }
+    static var error: NSColor { protoRed }
     /// 侧边栏背景：比主区深/浅一档，形成分区，不用卡片
     static var sidebarBackground: NSColor { dynamic(light: (0.925,0.925,0.941), dark: (0.137,0.145,0.176)) } // 原型 --sidebar
     static var windowBackground: NSColor { dynamic(light: (0.965,0.965,0.973), dark: (0.118,0.125,0.149)) } // 原型 --window
@@ -526,9 +821,9 @@ enum DesignSystem {
     }
     /// 输入区底色：系统文本底色（浅色白、深色深灰），与窗口底色拉开一档，
     /// 让可编辑区域一眼能认出来；不写死十六进制，深浅色自动适配
-    static var fieldBackground: NSColor { .textBackgroundColor }
+    static var fieldBackground: NSColor { inputBackground }
     /// 输入区 placeholder 颜色
-    static var placeholderText: NSColor { .placeholderTextColor }
+    static var placeholderText: NSColor { faintText }
 
     // MARK: 组件工厂
 
@@ -619,26 +914,22 @@ enum DesignSystem {
 
     /// 主按钮：全窗口唯一的主操作。accent 底 + 白字，圆角按钮，不是胶囊。
     static func primaryButton(title: String, target: AnyObject?, action: Selector) -> NSButton {
-        let button = NSButton(title: title, target: target, action: action)
-        button.bezelStyle = .rounded
-        button.controlSize = .large
-        button.bezelColor = accent
-        button.contentTintColor = accentText
-        button.font = primaryButtonFont
+        // p2z：不再系统 rounded 胶囊，统一 ProtoButton primary
+        let button = protoButton(title, primary: true,
+                                 target: target, action: action)
         button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        button.translatesAutoresizingMaskIntoConstraints = false
         return button
     }
 
     /// 次要按钮：无边框，图标 + 文字，次要色。安静，不抢主按钮的风头。
     /// 注意：NSButton.BezelStyle 没有 .borderless，无边框靠 isBordered = false。
     static func secondaryButton(title: String, symbol: String, target: AnyObject?, action: Selector) -> NSButton {
-        let button = NSButton(title: title, target: target, action: action)
+        let button = PressablePlainButton(title: title, target: target, action: action)
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
         button.imagePosition = .imageLeading
         button.isBordered = false
         button.font = secondaryButtonFont
-        button.contentTintColor = secondaryText
+        button.contentTintColor = mutedText
         button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         button.translatesAutoresizingMaskIntoConstraints = false
         return button
@@ -647,11 +938,11 @@ enum DesignSystem {
     /// 图标按钮：28pt，SF Symbol 单色，用于工具栏（历史记录底部、语言互换等）。
     /// 用 .inline 样式：平时只显示图标，悬停时出现浅色底，符合 Mac 原生工具栏习惯。
     static func iconButton(symbol: String, tooltip: String, target: AnyObject?, action: Selector) -> NSButton {
-        let button = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tooltip) ?? NSImage(),
+        let button = PressablePlainButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tooltip) ?? NSImage(),
                               target: target, action: action)
-        button.bezelStyle = .inline
+        button.isBordered = false
         button.toolTip = tooltip
-        button.contentTintColor = secondaryText
+        button.contentTintColor = mutedText
         button.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             button.widthAnchor.constraint(equalToConstant: iconButtonSize),
@@ -733,13 +1024,13 @@ enum DesignSystem {
     /// 图文按钮：图标在上、文字在下（Finder / Mail 工具栏的做法），一眼认得出是干什么的。
     /// 无边框、无胶囊、无彩色底；禁用时系统自动把图标和文字一起灰化。
     static func labeledIconButton(symbol: String, title: String, tooltip: String, target: AnyObject?, action: Selector) -> NSButton {
-        let button = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tooltip) ?? NSImage(),
+        let button = PressablePlainButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tooltip) ?? NSImage(),
                               target: target, action: action)
         button.title = title
         button.imagePosition = .imageAbove
         button.isBordered = false
         button.font = toolbarButtonFont
-        button.contentTintColor = secondaryText
+        button.contentTintColor = mutedText
         button.toolTip = tooltip
         button.imageHugsTitle = false // 图标与文字留间隙，不贴在一起
         button.translatesAutoresizingMaskIntoConstraints = false
@@ -751,7 +1042,7 @@ enum DesignSystem {
 
     /// 换行标签：宽度由父容器决定，文本再长也只增高、不撑宽。
     static func wrappingLabel(_ text: String, font: NSFont,
-                              color: NSColor = .labelColor) -> NSTextField {
+                              color: NSColor = DesignSystem.protoText) -> NSTextField {
         let label = NSTextField(labelWithString: text)
         label.font = font
         label.textColor = color
@@ -767,7 +1058,7 @@ enum DesignSystem {
 
     /// 单行截断标签：表格/列表用，完整文本靠详情区或 tooltip。
     static func truncatingLabel(_ text: String, font: NSFont,
-                                color: NSColor = .labelColor) -> NSTextField {
+                                color: NSColor = DesignSystem.protoText) -> NSTextField {
         let label = NSTextField(labelWithString: text)
         label.font = font
         label.textColor = color
@@ -785,7 +1076,7 @@ enum DesignSystem {
     static func preventIntrinsicStretch(_ view: NSView) {
         if view is ProtoButton { /* 自绘按钮固有宽不可降 */ }
         else if view is NSTextField || view is NSButton
-            || view is NSPopUpButton || view is NSSegmentedControl {
+            || view is NSPopUpButton || view is ProtoSegmentedControl {
             view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             if let field = view as? NSTextField, !field.isEditable {
                 if field.maximumNumberOfLines == 1 {

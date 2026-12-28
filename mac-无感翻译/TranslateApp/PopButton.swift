@@ -21,13 +21,15 @@ final class PopButtonWindow: NSPanel {
         hidesOnDeactivate = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
-        let button = NSButton(title: "译", target: self, action: #selector(clicked))
-        button.bezelStyle = .circular
+        let button = DesignSystem.PressablePlainButton(title: "译", target: self, action: #selector(clicked))
+        button.isBordered = false
         button.font = .systemFont(ofSize: 14, weight: .semibold)
         button.toolTip = "点击翻译选中文字"
         button.translatesAutoresizingMaskIntoConstraints = false
         button.wantsLayer = true
-        button.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
+        button.layer?.backgroundColor = DesignSystem.accent.cgColor
+        button.layer?.cornerRadius = 16
+        button.layer?.masksToBounds = true
         button.contentTintColor = .white
         NSLayoutConstraint.activate([
             button.widthAnchor.constraint(equalToConstant: 32),

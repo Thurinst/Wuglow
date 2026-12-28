@@ -15,12 +15,15 @@ enum TeachUI {
         alert.informativeText = "「\(LongTextLayout.truncated(original, limit: 60))」以后按你改的译法记（可按领域区分）。这是你明确指定的记忆，优先级最高。"
         let field = NSTextField(string: current)
         field.placeholderString = "正确的译法"
-        field.frame = NSRect(x: 0, y: 34, width: 300, height: 24)
-        let domainPopup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 300, height: 26))
+        let fieldBox = DesignSystem.fieldContainer(field)
+        fieldBox.translatesAutoresizingMaskIntoConstraints = true
+        fieldBox.frame = NSRect(x: 0, y: 36, width: 300, height: 30)
+        let domainPopup = DesignSystem.ProtoPopUpButton(
+            frame: NSRect(x: 0, y: 0, width: 300, height: 30), pullsDown: false)
         domainPopup.addItems(withTitles: DataLayer.shared.domainNames)
         domainPopup.selectItem(withTitle: DataLayer.shared.currentDomainName)
-        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 64))
-        accessory.addSubview(field)
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 66))
+        accessory.addSubview(fieldBox)
         accessory.addSubview(domainPopup)
         alert.accessoryView = accessory
         alert.addButton(withTitle: "记住这个译法")
@@ -65,14 +68,14 @@ private final class MemoryRowView: DesignSystem.PressableRowView {
 final class MemoryPanelWindowController: NSWindowController,
     NSTableViewDataSource, NSTableViewDelegate {
     private let searchField = NSTextField()
-    private let windowPopup = NSPopUpButton()
-    private let directionPopup = NSPopUpButton()
-    private let statusPopup = NSPopUpButton()
+    private let windowPopup = DesignSystem.ProtoPopUpButton()
+    private let directionPopup = DesignSystem.ProtoPopUpButton()
+    private let statusPopup = DesignSystem.ProtoPopUpButton()
     private let minFreqField = NSTextField()
     private let tableView = DesignSystem.PressableTableView()
     private let feedbackLabel = DesignSystem.wrappingLabel(
         "先看第一步今日复习；没有到期词时，在第二步点一个词条，再加入今日复习。",
-        font: DesignSystem.hintFont, color: DesignSystem.secondaryText)
+        font: DesignSystem.hintFont, color: DesignSystem.mutedText)
     private let detailScroll: NSScrollView
     private let detailText: NSTextView
     private let reviewScroll: NSScrollView
@@ -80,33 +83,33 @@ final class MemoryPanelWindowController: NSWindowController,
     private let profileScroll: NSScrollView
     private let profileText: NSTextView
     private let pageScroll = NSScrollView()
-    private let collectCheck = NSButton(checkboxWithTitle: "记录记忆（采集）",
-                                        target: nil, action: nil)
-    private let retrievalCheck = NSButton(checkboxWithTitle: "允许检索记忆",
-                                          target: nil, action: nil)
+    // p2z 原型开关替代系统复选框（蓝勾系统色），标题走 setRow 左列
+    private let collectCheck = DesignSystem.ProtoSwitch()
+    private let retrievalCheck = DesignSystem.ProtoSwitch()
     private let excludedField = NSTextField()
-    private let candidatePopup = NSPopUpButton()
+    private let candidatePopup = DesignSystem.ProtoPopUpButton()
     private let candidateLabel = DesignSystem.wrappingLabel(
         "待确认候选：加载中…", font: DesignSystem.hintFont,
-        color: DesignSystem.secondaryText)
+        color: DesignSystem.mutedText)
     private var candidates: [TeachCandidate] = []
     private let learningSummaryLabel = DesignSystem.wrappingLabel(
         "今日复习：加载中…", font: DesignSystem.secondaryButtonFont)
-    private let revealReviewButton = NSButton(title: "显示译法", target: nil, action: nil)
-    private let rememberedButton = NSButton(title: "记得", target: nil, action: nil)
-    private let forgottenButton = NSButton(title: "不记得", target: nil, action: nil)
-    private let speakOriginalButton = NSButton(title: "🔊 原文", target: nil, action: nil)
-    private let speakTranslationButton = NSButton(title: "🔊 译文", target: nil, action: nil)
-    private let copyDetailButton = NSButton(title: "复制译法", target: nil, action: nil)
-    private let correctDetailButton = NSButton(title: "纠正译法", target: nil, action: nil)
-    private let addReviewButton = NSButton(title: "加入今日复习", target: nil, action: nil)
-    private let confirmDetailCandidateButton = NSButton(
-        title: "暂无待确认候选", target: nil, action: nil)
-    private let rejectDetailCandidateButton = NSButton(
-        title: "拒绝（不再提醒）", target: nil, action: nil)
+    private let revealReviewButton = DesignSystem.protoButton("显示译法")
+    private let rememberedButton = DesignSystem.protoButton("记得")
+    private let forgottenButton = DesignSystem.protoButton("不记得")
+    private let speakOriginalButton = DesignSystem.protoButton("🔊 原文")
+    private let speakTranslationButton = DesignSystem.protoButton("🔊 译文")
+    private let copyDetailButton = DesignSystem.protoButton("复制译法")
+    private let correctDetailButton = DesignSystem.protoButton("纠正译法")
+    private let addReviewButton = DesignSystem.protoButton(
+        "加入今日复习", primary: true, small: false)
+    private let confirmDetailCandidateButton =
+        DesignSystem.protoButton("暂无待确认候选")
+    private let rejectDetailCandidateButton =
+        DesignSystem.protoButton("拒绝（不再提醒）")
     private let candidateStatusLabel = DesignSystem.wrappingLabel(
         MemoryFlow.candidateStatusText(status: "none"),
-        font: DesignSystem.hintFont, color: DesignSystem.secondaryText)
+        font: DesignSystem.hintFont, color: DesignSystem.mutedText)
     private var advancedStack: NSStackView?
     private var advancedButton: NSButton?
     private var reviewQueue: [ReviewCard] = []
@@ -162,7 +165,7 @@ final class MemoryPanelWindowController: NSWindowController,
         title.font = .systemFont(ofSize: 15, weight: .semibold)
         let label = DesignSystem.wrappingLabel(
             hint, font: DesignSystem.hintFont,
-            color: DesignSystem.secondaryText)
+            color: DesignSystem.mutedText)
         let stack = NSStackView(views: [title, label])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -175,10 +178,9 @@ final class MemoryPanelWindowController: NSWindowController,
     /// 按钮两列纵向排布：窄窗也不把文字截断成歧义词。
     private func buttonRow(_ buttons: [NSButton]) -> NSStackView {
         for b in buttons {
-            b.bezelStyle = .rounded
-            b.cell?.wraps = true
-            b.cell?.lineBreakMode = .byWordWrapping
-            b.setContentCompressionResistancePriority(.required, for: .horizontal)
+            // p2z 全部 ProtoButton：按下亮住；窄窗可压缩截断不撑宽
+            b.cell?.lineBreakMode = .byTruncatingTail
+            b.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             b.setContentHuggingPriority(.required, for: .horizontal)
         }
         var rows: [NSView] = []
@@ -220,26 +222,29 @@ final class MemoryPanelWindowController: NSWindowController,
         }
         searchField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         minFreqField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        minFreqField.widthAnchor.constraint(equalToConstant: 72).isActive = true
 
-        let searchButton = NSButton(title: "检索", target: self,
-                                    action: #selector(runSearch))
-        let searchRow = NSStackView(views: [searchField, searchButton])
+        let searchButton = DesignSystem.protoButton(
+            "检索", small: true, target: self, action: #selector(runSearch))
+        let searchBox = DesignSystem.fieldContainer(searchField)
+        let searchRow = NSStackView(views: [searchBox, searchButton])
         searchRow.orientation = .horizontal
         searchRow.spacing = DesignSystem.space8
         searchRow.translatesAutoresizingMaskIntoConstraints = false
+        let minFreqBox = DesignSystem.fieldContainer(minFreqField)
+        minFreqBox.widthAnchor.constraint(equalToConstant: 92).isActive = true
         let filterRow = NSStackView(views: [windowPopup, directionPopup,
-                                            statusPopup, minFreqField])
+                                            statusPopup, minFreqBox])
         filterRow.orientation = .vertical
         filterRow.alignment = .leading
         filterRow.spacing = DesignSystem.space8
         filterRow.translatesAutoresizingMaskIntoConstraints = false
-        let highButton = NSButton(title: "高发词", target: self,
-                                  action: #selector(showHighFrequency))
-        let hardButton = NSButton(title: "难记候选", target: self,
-                                  action: #selector(showHard))
-        let dueButton = NSButton(title: "到期复习", target: self,
-                                 action: #selector(showDue))
+        let highButton = DesignSystem.protoButton(
+            "高发词", small: true, target: self,
+            action: #selector(showHighFrequency))
+        let hardButton = DesignSystem.protoButton(
+            "难记候选", small: true, target: self, action: #selector(showHard))
+        let dueButton = DesignSystem.protoButton(
+            "到期复习", small: true, target: self, action: #selector(showDue))
         let quickRow = buttonRow([highButton, hardButton, dueButton])
 
         // 第一步：今日复习
@@ -253,7 +258,7 @@ final class MemoryPanelWindowController: NSWindowController,
                                        forgottenButton])
         let reviewHint = DesignSystem.wrappingLabel(
             "先自己想译法，再点「显示译法」对照：点「记得」下次间隔拉长（至少约6天）；点「不记得」约1天后再出现。没有到期词时在下面点词条加入今日复习。",
-            font: DesignSystem.hintFont, color: DesignSystem.secondaryText)
+            font: DesignSystem.hintFont, color: DesignSystem.mutedText)
         let reviewStack = NSStackView(views: [learningSummaryLabel, reviewScroll,
                                               reviewButtons, reviewHint])
         reviewStack.orientation = .vertical
@@ -368,8 +373,6 @@ final class MemoryPanelWindowController: NSWindowController,
                                        copyDetailButton, correctDetailButton])
         addReviewButton.target = self
         addReviewButton.action = #selector(addSelectedToReview)
-        addReviewButton.bezelStyle = .rounded
-        addReviewButton.font = DesignSystem.primaryButtonFont
         let detailStack = NSStackView(views: [detailScroll, detailButtons,
                                               addReviewButton])
         detailStack.orientation = .vertical
@@ -387,12 +390,14 @@ final class MemoryPanelWindowController: NSWindowController,
                                        rejectDetailCandidateButton])
         let candidateDest = DesignSystem.wrappingLabel(
             MemoryFlow.candidateDestination, font: DesignSystem.hintFont,
-            color: DesignSystem.secondaryText)
+            color: DesignSystem.mutedText)
         candidatePopup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let confirmCandButton = NSButton(title: "确认所选候选", target: self,
-                                         action: #selector(confirmCandidate))
-        let rejectCandButton = NSButton(title: "拒绝所选候选（不再提醒）", target: self,
-                                        action: #selector(rejectCandidate))
+        let confirmCandButton = DesignSystem.protoButton(
+            "确认所选候选", small: true, target: self,
+            action: #selector(confirmCandidate))
+        let rejectCandButton = DesignSystem.protoButton(
+            "拒绝所选候选（不再提醒）", small: true, target: self,
+            action: #selector(rejectCandidate))
         let candidateButtons = buttonRow([confirmCandButton, rejectCandButton])
         let candidateStack = NSStackView(views: [candidateStatusLabel, actionButtons,
                                                  candidateDest, candidateLabel,
@@ -410,25 +415,36 @@ final class MemoryPanelWindowController: NSWindowController,
         retrievalCheck.action = #selector(toggleRetrieval)
         excludedField.placeholderString = "排除 App 的 bundle id，如 com.apple.mail"
         excludedField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let excludeButton = NSButton(title: "排除该 App", target: self,
-                                     action: #selector(addExcludedApp))
-        excludeButton.bezelStyle = .rounded
-        let privacyRow = NSStackView(views: [collectCheck, retrievalCheck])
+        let excludeButton = DesignSystem.protoButton(
+            "排除该 App", small: true, target: self,
+            action: #selector(addExcludedApp))
+        let collectRow = DesignSystem.setRow(
+            "记录记忆（采集）", "", collectCheck)
+        let retrievalRow = DesignSystem.setRow(
+            "允许检索记忆", "", retrievalCheck)
+        let privacyRow = NSStackView(views: [collectRow, retrievalRow])
+        collectRow.widthAnchor.constraint(
+            equalTo: privacyRow.widthAnchor).isActive = true
+        retrievalRow.widthAnchor.constraint(
+            equalTo: privacyRow.widthAnchor).isActive = true
         privacyRow.orientation = .vertical
         privacyRow.alignment = .leading
         privacyRow.spacing = DesignSystem.space8
         privacyRow.translatesAutoresizingMaskIntoConstraints = false
-        let excludeRow = NSStackView(views: [excludedField, excludeButton])
+        let excludeRow = NSStackView(
+            views: [DesignSystem.fieldContainer(excludedField), excludeButton])
         excludeRow.orientation = .horizontal
         excludeRow.spacing = DesignSystem.space8
         excludeRow.translatesAutoresizingMaskIntoConstraints = false
 
         let deleteTermButton = GuardedDeleteButton(title: "删除选中词条")
         deleteTermButton.onConfirm = { [weak self] in self?.deleteSelectedTerm() }
-        let exportButton = NSButton(title: "导出记忆 JSON", target: self,
-                                    action: #selector(exportMemory))
-        let exportMdButton = NSButton(title: "导出 .md 记忆", target: self,
-                                      action: #selector(exportMarkdown))
+        let exportButton = DesignSystem.protoButton(
+            "导出记忆 JSON", small: true, target: self,
+            action: #selector(exportMemory))
+        let exportMdButton = DesignSystem.protoButton(
+            "导出 .md 记忆", small: true, target: self,
+            action: #selector(exportMarkdown))
         let exportRow = buttonRow([exportButton, exportMdButton])
         let deleteHistoryButton = GuardedDeleteButton(title: "删除历史")
         deleteHistoryButton.onConfirm = { [weak self] in self?.deleteHistory() }
@@ -440,17 +456,17 @@ final class MemoryPanelWindowController: NSWindowController,
         dangerRow.alignment = .leading
         dangerRow.spacing = DesignSystem.space8
         dangerRow.translatesAutoresizingMaskIntoConstraints = false
-        let profileButton = NSButton(title: "查看画像概览", target: self,
-                                     action: #selector(showProfile))
-        profileButton.bezelStyle = .rounded
+        let profileButton = DesignSystem.protoButton(
+            "查看画像概览", small: true, target: self,
+            action: #selector(showProfile))
         profileText.string = "画像概览是弱信号统计，只在你主动查看时显示。"
         let moreTitle = DesignSystem.sidebarTitle("更多 / 管理记忆")
         let filterTitle = DesignSystem.wrappingLabel(
             "筛选与快捷查看（高发词 / 难记候选 / 到期复习）",
-            font: DesignSystem.hintFont, color: DesignSystem.secondaryText)
+            font: DesignSystem.hintFont, color: DesignSystem.mutedText)
         let candidateTitle = DesignSystem.wrappingLabel(
             "确认系统提议的译法", font: DesignSystem.hintFont,
-            color: DesignSystem.secondaryText)
+            color: DesignSystem.mutedText)
         let advanced = NSStackView(views: [moreTitle, filterTitle,
                                            filterRow, quickRow,
                                            profileButton, profileScroll,
@@ -462,9 +478,9 @@ final class MemoryPanelWindowController: NSWindowController,
         advanced.translatesAutoresizingMaskIntoConstraints = false
         advanced.isHidden = true
         advancedStack = advanced
-        let advButton = NSButton(title: "更多 / 管理记忆",
-                                 target: self, action: #selector(toggleAdvanced))
-        advButton.bezelStyle = .rounded
+        let advButton = DesignSystem.protoButton(
+            "更多 / 管理记忆", small: true, target: self,
+            action: #selector(toggleAdvanced))
         advButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         advancedButton = advButton
 
@@ -1153,6 +1169,7 @@ final class MemoryPanelWindowController: NSWindowController,
         if !settings.excludedApps.isEmpty {
             excludedField.placeholderString =
                 "已排除：\(settings.excludedApps.sorted().joined(separator: ", "))"
+            DesignSystem.stylePlaceholder(excludedField)
         }
     }
 

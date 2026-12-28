@@ -227,6 +227,63 @@ enum TTSCacheKey {
     }
 }
 
+
+// MARK: TTS 回退可见 + 缓存失效（p2z）
+
+/// DeepSeek 朗读未能按所选引擎播放、改用系统语音的原因。
+/// 回退不得静默（TTS 审计结论）：界面据此明示本次实际来源。
+/// 英文单词强制系统语音是既定确定性路线、设置页已明示，
+/// 不算回退、不发提示，避免每读一词刷状态行。
+enum SpeechFallbackReason: String {
+    case requestFailed   // 无 Key/网络/非 200/非 WAV，重试后仍失败
+    case playbackFailed  // 音频解码/播放失败
+    case noKey           // 选了 DeepSeek 但无可用 Key
+    case textTooLong     // 超 2000 字不走 DeepSeek
+    case previewFailed   // 设置页 DeepSeek 试听失败
+
+    var userMessage: String {
+        switch self {
+        case .requestFailed:
+            return "DeepSeek 朗读失败，已改用系统语音"
+        case .playbackFailed:
+            return "DeepSeek 音频播放失败，已改用系统语音"
+        case .noKey:
+            return "未配置 DeepSeek Key，本次用系统语音朗读"
+        case .textTooLong:
+            return "文本较长，本次用系统语音朗读（DeepSeek 上限 2000 字）"
+        case .previewFailed:
+            return "DeepSeek 试听失败，已改用系统语音试听"
+        }
+    }
+
+    /// 是否应向用户明示：全部明示（单词强制系统语音不走本枚举）。
+    var shouldSurface: Bool { true }
+}
+
+/// 是否属于「选了 DeepSeek 却没走 DeepSeek」的回退（纯判定，可单测）。
+/// 单词强制系统语音返回 nil（既定路线）；引擎本就是系统返回 nil。
+enum SpeechFallback {
+    static func reason(engineIsDeepSeek: Bool, forceSystemWord: Bool,
+                       hasKey: Bool, textCount: Int) -> SpeechFallbackReason? {
+        guard engineIsDeepSeek, !forceSystemWord else { return nil }
+        if textCount > 2000 { return .textTooLong }
+        if !hasKey { return .noKey }
+        return nil
+    }
+}
+
+/// TTS 缓存统计文案（设置页缓存行）：文件数 + 占用，空缓存明示。
+enum TTSCacheSummary {
+    static func text(fileCount: Int, totalBytes: Int64) -> String {
+        guard fileCount > 0 else { return "暂无缓存音频" }
+        let mb = Double(totalBytes) / 1_048_576
+        let size = mb >= 0.1
+            ? String(format: "%.1f MB", mb)
+            : "\(max(1, totalBytes / 1024)) KB"
+        return "已缓存 \(fileCount) 段音频（\(size)），同文本复用同一份、发音一致"
+    }
+}
+
 // MARK: 统计下钻（UI_DESIGN §4.10，用户定版）
 
 enum StatisticsDrilldown: String, CaseIterable {
@@ -427,8 +484,39 @@ enum LongTextLayout {
     }
 }
 
-// MARK: 划词弹窗（P1 豆包式升级）
+// MARK: 划词弹窗（P1 豆包式升级 + p2y 方案 A 展开）
 enum PopupLogic {
+    /// p2y 展开区四分区：解释（置顶右置）/纠正/继续提问/多引擎对照
+    struct ExpandSections: OptionSet {
+        let rawValue: Int
+        static let explanation = ExpandSections(rawValue: 1 << 0)
+        static let correction = ExpandSections(rawValue: 1 << 1)
+        static let followUp = ExpandSections(rawValue: 1 << 2)
+        static let alternates = ExpandSections(rawValue: 1 << 3)
+    }
+    /// 有译文才可展开；加载中/翻译失败展开区不出现（··· 禁用）
+    static func canExpand(hasResult: Bool) -> Bool { hasResult }
+    /// 展开且有译文：解释/纠正/继续提问恒在（无 AI 时区内显示说明/
+    /// 禁用输入，不硬凑生成）；对照仅有其他引擎译文时出现
+    static func expandSections(expanded: Bool, hasResult: Bool,
+                               hasAlternates: Bool) -> ExpandSections {
+        guard expanded, hasResult else { return [] }
+        var sections: ExpandSections = [.explanation, .correction, .followUp]
+        if hasAlternates { sections.insert(.alternates) }
+        return sections
+    }
+    /// 「为什么这样译」是记忆说明行，点选不能把说明换成主译文
+    static func isSwitchableAlternate(title: String) -> Bool {
+        title != "为什么这样译"
+    }
+    /// 对照行引擎短名：全名太长（Google 免费机翻…）会挤掉译文
+    static func shortEngineName(title: String) -> String {
+        if title.contains("Google") { return "Google" }
+        if title.contains("DeepL") { return "DeepL" }
+        if title.contains("AI") { return "AI" }
+        if title == "为什么这样译" { return "为什么" }
+        return title
+    }
     /// AI 引擎已配置 = 有 AI API Key；Google/DeepL 不硬凑解释与追问
     static func aiConfigured(apiKey: String) -> Bool {
         !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

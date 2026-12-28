@@ -45,7 +45,7 @@ private final class ScreenshotSelectionView: NSView {
                           width: abs(c.x - s.x), height: abs(c.y - s.y))
         NSColor.clear.setFill()
         rect.fill(using: .clear)
-        NSColor.controlAccentColor.setStroke()
+        DesignSystem.accent.setStroke()
         let path = NSBezierPath(rect: rect)
         path.lineWidth = 1.5
         path.stroke()
