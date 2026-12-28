@@ -1,0 +1,33 @@
+openapi: 3.0.3
+info: {title: Wuglow Cloud Sync V1, version: 0.1.0-draft}
+servers: [{url: https://api.example.com/v1}]
+security: [{bearerAuth: []}]
+paths:
+  /health: {get: {security: [], responses: {'200': {description: ok}}}}
+  /auth/register: {post: {security: [], requestBody: {content: {application/json: {schema: {$ref: '#/components/schemas/Credentials'}}}}, responses: {'201': {description: verification email sent}, '409': {$ref: '#/components/responses/Error'}}}}
+  /auth/login: {post: {security: [], requestBody: {content: {application/json: {schema: {$ref: '#/components/schemas/Credentials'}}}}, responses: {'200': {$ref: '#/components/responses/Tokens'}, '401': {$ref: '#/components/responses/Error'}, '429': {$ref: '#/components/responses/Error'}}}}
+  /auth/refresh: {post: {security: [], responses: {'200': {$ref: '#/components/responses/Tokens'}, '401': {$ref: '#/components/responses/Error'}}}}
+  /auth/logout: {post: {responses: {'204': {description: logged out}}}}
+  /auth/password/reset/request: {post: {security: [], responses: {'202': {description: if email exists, mail sent}}}}
+  /auth/password/reset/confirm: {post: {security: [], responses: {'204': {description: password reset}}}}
+  /settings:
+    get: {responses: {'200': {description: settings list}}}
+    put: {responses: {'200': {description: settings with server_updated_at}, '403': {$ref: '#/components/responses/Error'}}}}
+  /history/batch: {post: {responses: {'200': {description: per-item results}, '403': {$ref: '#/components/responses/Error'}}}}
+  /history: {get: {parameters: [{name: cursor, in: query, schema: {type: string}}, {name: limit, in: query, schema: {type: integer, default: 20, maximum: 100}}], responses: {'200': {description: items + next_cursor}}}}
+  /history/{id}: {delete: {parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}], responses: {'204': {description: tombstoned}, '404': {$ref: '#/components/responses/Error'}}}}
+  /sync/state:
+    get: {responses: {'200': {description: sync state}}}
+    put: {responses: {'200': {description: updated}}}
+  /account/export: {get: {responses: {'200': {description: full export JSON}}}}
+  /account: {delete: {responses: {'204': {description: account deleted}}}}
+components:
+  securitySchemes: {bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}}
+  schemas:
+    Credentials: {type: object, required: [email, password], properties: {email: {type: string, format: email}, password: {type: string, minLength: 8}}}
+    Error: {type: object, properties: {error: {type: object, properties: {code: {type: string, enum: [invalid_argument, unauthorized, forbidden, not_found, conflict, rate_limited, internal]}, message: {type: string}, retryable: {type: boolean}}}}}
+    Setting: {type: object, properties: {setting_key: {type: string}, setting_value: {}, updated_at: {type: string, format: date-time}, device_id: {type: string}, server_updated_at: {type: string, format: date-time}}}
+    HistoryItem: {type: object, properties: {id: {type: string, format: uuid}, source_text: {type: string}, translated_text: {type: string}, source_lang: {type: string}, target_lang: {type: string}, app_context: {type: string}, created_at: {type: string, format: date-time}, updated_at: {type: string, format: date-time}, device_id: {type: string}, deleted_at: {type: string, format: date-time, nullable: true}, idempotency_key: {type: string}}}
+  responses:
+    Error: {description: error, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    Tokens: {description: tokens, content: {application/json: {schema: {type: object, properties: {access_token: {type: string}, refresh_token: {type: string}, expires_in: {type: integer}, email_verified: {type: boolean}}}}}}
