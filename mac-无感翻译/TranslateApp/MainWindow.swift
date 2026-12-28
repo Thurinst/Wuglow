@@ -1080,6 +1080,12 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         navSidebarWidth = nav.widthAnchor.constraint(
             equalToConstant: SidebarPage.expandedWidth)
         NSLayoutConstraint.activate([
+            // p3d P0：内容区最小宽高与窗口 minSize 同值，页面 intrinsic
+            // 尺寸不得在布局周期把窗口拉到最小值以下（记忆页窄窗根源）。
+            content.widthAnchor.constraint(
+                greaterThanOrEqualToConstant: SidebarPage.minWindowWidth),
+            content.heightAnchor.constraint(
+                greaterThanOrEqualToConstant: SidebarPage.minWindowHeight),
             nav.topAnchor.constraint(equalTo: content.topAnchor),
             nav.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             nav.bottomAnchor.constraint(equalTo: content.bottomAnchor),
@@ -1145,11 +1151,16 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         showPage(page)
     }
 
-    @objc private func windowDidResize() { applySidebarCollapse() }
+    @objc private func windowDidResize() {
+        // p3d P0 闪退根因：didResize 可能在 AppKit 布局周期内发出，
+        // 此处同步 setFrame 会触发 setNeedsLayout 递归异常
+        // （_postWindowNeedsLayout，2026-12-28 崩溃日志实证）。
+        // 只排队到下一 runloop 合并处理，绝不同步改 frame。
+        scheduleEnforceMinWindowSize()
+    }
 
-    /// p3c：侧栏固定 216 不折叠；窗口低于最小尺寸立即钳回。
+    /// 侧栏固定 216 不折叠。只改导航约束，不改窗口 frame。
     private func applySidebarCollapse() {
-        enforceMinWindowSize()
         navSidebarWidth?.constant = SidebarPage.expandedWidth
         navCollapsed = false
         for row in navGroupRows { row.isHidden = false }
@@ -1169,12 +1180,26 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     }
 
     private var enforcingMinSize = false
+    private var enforceMinSizeScheduled = false
+    /// 合并多次 resize 通知，下一 runloop（布局周期外）再钳制。
+    private func scheduleEnforceMinWindowSize() {
+        guard !enforceMinSizeScheduled, !enforcingMinSize else { return }
+        enforceMinSizeScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.enforceMinSizeScheduled = false
+            self.enforceMinWindowSize()
+        }
+    }
+
     /// 窗口 frame 钳到最小宽高以上，并留在屏幕可见区内。
+    /// 只能在布局周期外调用（经 scheduleEnforceMinWindowSize）。
     private func enforceMinWindowSize() {
         guard let window, !enforcingMinSize else { return }
         let clamped = SidebarPage.clampedWindowSize(window.frame.size)
         guard clamped != window.frame.size else { return }
         enforcingMinSize = true
+        defer { enforcingMinSize = false }
         var frame = window.frame
         frame.size = clamped
         if let visible = window.screen?.visibleFrame {
@@ -1183,8 +1208,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
             frame.origin.y = min(frame.origin.y, visible.maxY - frame.height)
             frame.origin.y = max(frame.origin.y, visible.minY)
         }
-        window.setFrame(frame, display: true)
-        enforcingMinSize = false
+        window.setFrame(frame, display: false)
     }
 
     private func updateNavSelection() {
@@ -1209,7 +1233,6 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         // 触发 AppKit 自动缩放窗口（记忆页跌破 920 侧栏折叠、卡片挤压）。
         // 保存切页前 frame，布局后若被改动则恢复，用户手动缩放不受影响。
         // 切页前先把窄帧钳回最小尺寸，锁定目标 frame 全程不变。
-        enforceMinWindowSize()
         let savedFrame = window?.frame
         currentPage = page
         // 非当前页移出层级而非仅隐藏：隐藏视图的约束仍参与布局，
@@ -1258,21 +1281,20 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
             view.isHidden = false
             pinPage(view, inset: 0)
             view.needsLayout = true
-            view.layoutSubtreeIfNeeded()
-            view.needsLayout = true
-            view.layoutSubtreeIfNeeded()
         }
-        if let savedFrame, let window, window.frame != savedFrame {
-            window.setFrame(savedFrame, display: false)
-        }
-        // AppKit 可能在布局后一轮才自动缩放，下一 runloop 再锁一次。
+        // p3d：不在切页同步强制布局/恢复 frame（布局递归闪退）。
+        // 下一 runloop 若窗口被内容拉小，再恢复切页前 frame 并钳制；
+        // savedFrame 本身低于最小值时用钳制后尺寸，避免恢复窄窗。
         if let savedFrame {
             DispatchQueue.main.async { [weak self] in
                 guard let self, let window = self.window else { return }
-                if window.frame != savedFrame {
-                    window.setFrame(savedFrame, display: false)
+                var target = savedFrame
+                target.size = SidebarPage.clampedWindowSize(savedFrame.size)
+                if window.frame.size.width < target.width
+                    || window.frame.size.height < target.height {
+                    window.setFrame(target, display: false)
                 }
-                self.enforceMinWindowSize()
+                self.scheduleEnforceMinWindowSize()
             }
         }
         applySidebarCollapse()

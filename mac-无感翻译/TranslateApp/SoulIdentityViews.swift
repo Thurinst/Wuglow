@@ -707,7 +707,7 @@ final class FeaturePageView: NSView {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"]
             as? String ?? "未知"
         let ver = DesignSystem.mutedTextLabel(
-            "版本 \(v)（开发版 · 开发包 2.3.0-p3c）· Personal AI Translation Assistant",
+            "版本 \(v)（开发版 · 开发包 2.3.0-p3d）· Personal AI Translation Assistant",
             size: 13.5)
         ver.alignment = .center
         let desc = DesignSystem.mutedTextLabel(
