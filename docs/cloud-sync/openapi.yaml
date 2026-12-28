@@ -1,0 +1,1056 @@
+openapi: 3.0.3
+info:
+  title: 无感翻译云同步 V1 API
+  version: 1.0.0
+  description: 邮箱登录+设置同步+历史同步。updated_at/server_updated_at 一律服务端生成，client_*_at 仅参考；LWW 与 cursor 以服务端时间为准。幂等统一 Idempotency-Key
+    header（写接口必填，24h 同键同结果）。未验证邮箱同步接口 403 email_not_verified。跨用户 404。context_text 不落库不返回。全站 HTTPS/HSTS。
+servers:
+- url: https://{env}.sync.example.com/v1
+  description: 占位符须替换：dev/prod 环境域名
+  variables:
+    env:
+      default: dev
+      enum:
+      - dev
+      - prod
+tags:
+- name: system
+- name: auth
+- name: settings
+- name: history
+- name: sync
+- name: account
+security:
+- bearerAuth: []
+paths:
+  /health:
+    get:
+      tags:
+      - system
+      operationId: getHealth
+      summary: 健康检查
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+      security: []
+  /auth/register:
+    post:
+      tags:
+      - auth
+      operationId: register
+      summary: 邮箱注册并发送验证邮件
+      responses:
+        '201':
+          description: 已注册
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegisterResponse'
+        '400':
+          description: 请求参数错误 invalid_argument
+          content:
+            application/json:
+              schema: &id001
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 冲突 conflict
+          content:
+            application/json:
+              schema: *id001
+        '429':
+          description: 限流 rate_limited
+          content:
+            application/json:
+              schema: *id001
+          headers: &id002
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/RateLimitLimit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/RateLimitRemaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/RateLimitReset'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      parameters:
+      - &id003
+        $ref: '#/components/parameters/IdempotencyKey'
+      security: []
+  /auth/login:
+    post:
+      tags:
+      - auth
+      operationId: login
+      summary: 邮箱登录
+      responses:
+        '200':
+          description: 登录成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          description: 请求参数错误 invalid_argument
+          content:
+            application/json:
+              schema: *id001
+        '401':
+          description: 未授权 unauthorized
+          content:
+            application/json:
+              schema: *id001
+        '429':
+          description: 限流 rate_limited
+          content:
+            application/json:
+              schema: *id001
+          headers: *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      parameters:
+      - *id003
+      security: []
+  /auth/refresh:
+    post:
+      tags:
+      - auth
+      operationId: refreshToken
+      summary: 刷新令牌（轮换）
+      responses:
+        '200':
+          description: 新令牌
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          description: 请求参数错误 invalid_argument
+          content:
+            application/json:
+              schema: *id001
+        '401':
+          description: 未授权 unauthorized
+          content:
+            application/json:
+              schema: *id001
+        '429':
+          description: 限流 rate_limited
+          content:
+            application/json:
+              schema: *id001
+          headers: *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+      parameters:
+      - *id003
+      security: []
+  /auth/logout:
+    post:
+      tags:
+      - auth
+      operationId: logout
+      summary: 登出并吊销 refresh
+      responses:
+        '204':
+          description: 已登出
+        '401':
+          description: 未授权 unauthorized
+          content:
+            application/json:
+              schema: *id001
+        '429':
+          description: 限流 rate_limited
+          content:
+            application/json:
+              schema: *id001
+          headers: *id002
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LogoutRequest'
+      parameters:
+      - *id003
+  /auth/me:
+    get:
+      tags:
+      - auth
+      operationId: getMe
+      summary: 当前用户与 token 有效性
+      responses:
+        '200':
+          description: 当前用户
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeResponse'
+        '401':
+          description: 未授权 unauthorized
+          content:
+            application/json:
+              schema: *id001
+        '429':
+          description: 限流 rate_limited
+          content:
+            application/json:
+              schema: *id001
+          headers: *id002
+  /auth/email/verify/resend:
+    post:
+      tags:
+      - auth
+      operationId: resendVerification
+      summary: 重发验证邮件（限流）
+      responses:
+        '202':
+          description: 已发送
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '401':
+          description: 未授权 unauthorized
+          content:
+            application/json:
+              schema: *id001
+        '429':
+          description: 限流 rate_limited
+          content:
+            application/json:
+              schema: *id001
+          headers: *id002
+      parameters:
+      - *id003
+  /auth/password/reset/request:
+    post:
+      tags:
+      - auth
+      operationId: requestPasswordReset
+      summary: 请求密码重置邮件
+      responses:
+        '202':
+          description: 已受理（不泄露邮箱是否存在）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+        '400':
+          description: 请求参数错误 invalid_argument
+          content:
+            application/json:
+              schema: *id001
+        '429':
+          description: 限流 rate_limited
+          content:
+            application/json:
+              schema: *id001
+          headers: *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetRequest'
+      parameters:
+      - *id003
+      security: []
+  /auth/password/reset/confirm:
+    post:
+      tags:
+      - auth
+      operationId: confirmPasswordReset
+      summary: 凭 token 重置密码并吊销全部 refresh
+      responses:
+        '204':
+          description: 已重置
+        '400':
+          description: 请求参数错误 invalid_argument
+          content:
+            application/json:
+              schema: *id001
+        '401':
+          description: 未授权 unauthorized
+          content:
+            application/json:
+              schema: *id001
+        '429':
+          description: 限流 rate_limited
+          content:
+            application/json:
+              schema: *id001
+          headers: *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetConfirm'
+      parameters:
+      - *id003
+      security: []
+  /settings:
+    get:
+      tags:
+      - settings
+      operationId: getSettings
+      summary: 拉取全部设置
+      responses:
+        '200':
+          description: 设置列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+        '401':
+          description: 未授权 unauthorized
+          content:
+            application/json:
+              schema: *id001
+        '403':
+          description: 邮箱未验证 email_not_verified / forbidden
+          content:
+            application/json:
+              schema: *id001
+        '429':
+          description: 限流 rate_limited
+          content:
+            application/json:
+              schema: *id001
+          headers: *id002
+    put:
+      tags:
+      - settings
+      operationId: putSettings
+      summary: 批量 upsert 设置（LWW，服务端 updated_at 为准）
+      responses:
+        '200':
+          description: 写入结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SettingsResponse'
+        '400':
+          description: 请求参数错误 invalid_argument
+          content:
+            application/json:
+              schema: *id001
+        '401':
+          description: 未授权 unauthorized
+          content:
+            application/json:
+              schema: *id001
+        '403':
+          description: 邮箱未验证 email_not_verified / forbidden
+          content:
+            application/json:
+              schema: *id001
+        '409':
+          description: 冲突 conflict
+          content:
+            application/json:
+              schema: *id001
+        '429':
+          description: 限流 rate_limited
+          content:
+            application/json:
+              schema: *id001
+          headers: *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SettingsUpsertRequest'
+      parameters:
+      - *id003
+      - &id004
+        $ref: '#/components/parameters/DeviceId'
+  /history/batch:
+    post:
+      tags:
+      - history
+      operationId: pushHistoryBatch
+      summary: 批量上传历史（per-item result）
+      responses:
+        '200':
+          description: 逐项结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HistoryBatchResponse'
+        '400':
+          description: 请求参数错误 invalid_argument
+          content:
+            application/json:
+              schema: *id001
+        '401':
+          description: 未授权 unauthorized
+          content:
+            application/json:
+              schema: *id001
+        '403':
+          description: 邮箱未验证 email_not_verified / forbidden
+          content:
+            application/json:
+              schema: *id001
+        '409':
+          description: 冲突 conflict
+          content:
+            application/json:
+              schema: *id001
+        '429':
+          description: 限流 rate_limited
+          content:
+            application/json:
+              schema: *id001
+          headers: *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HistoryBatchRequest'
+      parameters:
+      - *id003
+      - *id004
+  /history:
+    get:
+      tags:
+      - history
+      operationId: pullHistory
+      summary: 增量拉取历史（含 tombstone）
+      responses:
+        '200':
+          description: 增量页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HistoryPageResponse'
+        '400':
+          description: 请求参数错误 invalid_argument
+          content:
+            application/json:
+              schema: *id001
+        '401':
+          description: 未授权 unauthorized
+          content:
+            application/json:
+              schema: *id001
+        '403':
+          description: 邮箱未验证 email_not_verified / forbidden
+          content:
+            application/json:
+              schema: *id001
+        '429':
+          description: 限流 rate_limited
+          content:
+            application/json:
+              schema: *id001
+          headers: *id002
+      parameters:
+      - name: cursor
+        in: query
+        required: false
+        schema:
+          type: string
+        description: 上页 next_cursor；不透明复合游标 (server_updated_at,id)
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 20
+          minimum: 1
+          maximum: 100
+      - name: last_sync_at
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date-time
+        description: 仅提示，cursor 为准
+      - *id004
+  /history/{id}:
+    delete:
+      tags:
+      - history
+      operationId: deleteHistory
+      summary: 软删历史（tombstone 90 天）
+      responses:
+        '200':
+          description: 已软删
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HistoryItemResponse'
+        '401':
+          description: 未授权 unauthorized
+          content:
+            application/json:
+              schema: *id001
+        '403':
+          description: 邮箱未验证 email_not_verified / forbidden
+          content:
+            application/json:
+              schema: *id001
+        '404':
+          description: 不存在 not_found（跨用户亦 404）
+          content:
+            application/json:
+              schema: *id001
+        '429':
+          description: 限流 rate_limited
+          content:
+            application/json:
+              schema: *id001
+          headers: *id002
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - *id003
+      - *id004
+  /sync/state:
+    get:
+      tags:
+      - sync
+      operationId: getSyncState
+      summary: 同步状态（服务端自动维护，无 PUT）
+      responses:
+        '200':
+          description: 状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncStateResponse'
+        '401':
+          description: 未授权 unauthorized
+          content:
+            application/json:
+              schema: *id001
+        '403':
+          description: 邮箱未验证 email_not_verified / forbidden
+          content:
+            application/json:
+              schema: *id001
+        '429':
+          description: 限流 rate_limited
+          content:
+            application/json:
+              schema: *id001
+          headers: *id002
+      parameters:
+      - *id004
+  /account/export:
+    get:
+      tags:
+      - account
+      operationId: exportAccount
+      summary: 导出全部设置+历史 JSON
+      responses:
+        '200':
+          description: 导出包
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountExportResponse'
+        '401':
+          description: 未授权 unauthorized
+          content:
+            application/json:
+              schema: *id001
+        '429':
+          description: 限流 rate_limited
+          content:
+            application/json:
+              schema: *id001
+          headers: *id002
+  /account:
+    delete:
+      tags:
+      - account
+      operationId: deleteAccount
+      summary: 删除账户（立即级联）
+      responses:
+        '204':
+          description: 已删除
+        '400':
+          description: 请求参数错误 invalid_argument
+          content:
+            application/json:
+              schema: *id001
+        '401':
+          description: 未授权 unauthorized
+          content:
+            application/json:
+              schema: *id001
+        '429':
+          description: 限流 rate_limited
+          content:
+            application/json:
+              schema: *id001
+          headers: *id002
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeleteAccountRequest'
+      parameters:
+      - *id003
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: 写接口必填；24h 内同用户同键返回同结果，不重复执行
+    DeviceId:
+      name: X-Device-Id
+      in: header
+      required: false
+      schema:
+        type: string
+      description: 设备标识，服务端据此维护 sync_state
+  headers:
+    RetryAfter:
+      description: 重试等待秒数
+      schema:
+        type: integer
+    RateLimitLimit:
+      schema:
+        type: integer
+    RateLimitRemaining:
+      schema:
+        type: integer
+    RateLimitReset:
+      schema:
+        type: integer
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              enum:
+              - invalid_argument
+              - unauthorized
+              - forbidden
+              - email_not_verified
+              - not_found
+              - conflict
+              - rate_limited
+              - internal
+            message:
+              type: string
+            retryable:
+              type: boolean
+          required:
+          - code
+          - message
+          - retryable
+      required:
+      - error
+    HealthResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          example: ok
+        version:
+          type: string
+          example: 1.0.0
+        time: &id005
+          type: string
+          format: date-time
+      required:
+      - status
+      - version
+      - time
+    MessageResponse:
+      type: object
+      properties:
+        message:
+          type: string
+      required:
+      - message
+    RegisterRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+      required:
+      - email
+      - password
+    RegisterResponse:
+      type: object
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        email_verified:
+          type: boolean
+      required:
+      - user_id
+      - email
+      - email_verified
+    LoginRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+      required:
+      - email
+      - password
+    TokenResponse:
+      type: object
+      properties:
+        access_token:
+          type: string
+        refresh_token:
+          type: string
+        token_type:
+          type: string
+          example: Bearer
+        expires_in:
+          type: integer
+          example: 900
+        user_id:
+          type: string
+          format: uuid
+        email_verified:
+          type: boolean
+      required:
+      - access_token
+      - refresh_token
+      - token_type
+      - expires_in
+      - user_id
+      - email_verified
+    RefreshRequest:
+      type: object
+      properties:
+        refresh_token:
+          type: string
+      required:
+      - refresh_token
+    LogoutRequest:
+      type: object
+      properties:
+        refresh_token:
+          type: string
+    MeResponse:
+      type: object
+      properties:
+        user_id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        email_verified:
+          type: boolean
+        token_valid:
+          type: boolean
+        token_expires_at: *id005
+      required:
+      - user_id
+      - email
+      - email_verified
+      - token_valid
+    PasswordResetRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+      required:
+      - email
+    PasswordResetConfirm:
+      type: object
+      properties:
+        token:
+          type: string
+        new_password:
+          type: string
+          minLength: 8
+          maxLength: 128
+      required:
+      - token
+      - new_password
+    SettingUpsert:
+      type: object
+      properties:
+        setting_key:
+          type: string
+          maxLength: 128
+        setting_value: {}
+        client_updated_at: *id005
+      required:
+      - setting_key
+      - setting_value
+    SettingsUpsertRequest:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SettingUpsert'
+          minItems: 1
+          maxItems: 100
+      required:
+      - items
+    SettingResponse:
+      type: object
+      properties:
+        setting_key:
+          type: string
+        setting_value: {}
+        updated_at: *id005
+        server_updated_at: *id005
+        device_id:
+          type: string
+          nullable: true
+      required:
+      - setting_key
+      - setting_value
+      - updated_at
+      - server_updated_at
+    SettingsResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SettingResponse'
+        server_time: *id005
+      required:
+      - items
+      - server_time
+    HistoryItemInput:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: 客户端生成 UUID
+        source_text:
+          type: string
+          maxLength: 10000
+        translated_text:
+          type: string
+          maxLength: 10000
+        source_lang:
+          type: string
+          maxLength: 16
+        target_lang:
+          type: string
+          maxLength: 16
+        app_context:
+          type: string
+          nullable: true
+          maxLength: 128
+          description: 仅 App 标识，不含 context_text 全文
+        client_created_at: *id005
+        client_updated_at: *id005
+        device_id:
+          type: string
+      required:
+      - id
+      - source_text
+      - translated_text
+      - source_lang
+      - target_lang
+      - client_created_at
+      - device_id
+    HistoryBatchRequest:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/HistoryItemInput'
+          minItems: 1
+          maxItems: 100
+      required:
+      - items
+    HistoryItemResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        source_text:
+          type: string
+        translated_text:
+          type: string
+        source_lang:
+          type: string
+        target_lang:
+          type: string
+        app_context:
+          type: string
+          nullable: true
+        created_at: *id005
+        updated_at: *id005
+        server_updated_at: *id005
+        device_id:
+          type: string
+        deleted_at:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+      - id
+      - source_text
+      - translated_text
+      - source_lang
+      - target_lang
+      - created_at
+      - updated_at
+      - server_updated_at
+      - device_id
+      - deleted_at
+    HistoryBatchItemResult:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+          - created
+          - updated
+          - duplicate
+          - rejected
+        server_updated_at:
+          type: string
+          format: date-time
+          nullable: true
+        error:
+          $ref: '#/components/schemas/ErrorResponse'
+      required:
+      - id
+      - status
+    HistoryBatchResponse:
+      type: object
+      properties:
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/HistoryBatchItemResult'
+        server_time: *id005
+      required:
+      - results
+      - server_time
+    HistoryPageResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/HistoryItemResponse'
+        next_cursor:
+          type: string
+          nullable: true
+        has_more:
+          type: boolean
+        server_time: *id005
+      required:
+      - items
+      - next_cursor
+      - has_more
+      - server_time
+    SyncStateResponse:
+      type: object
+      properties:
+        device_id:
+          type: string
+        last_pull_at:
+          type: string
+          format: date-time
+          nullable: true
+        last_push_at:
+          type: string
+          format: date-time
+          nullable: true
+        server_time: *id005
+      required:
+      - device_id
+      - last_pull_at
+      - last_push_at
+      - server_time
+    AccountExportResponse:
+      type: object
+      properties:
+        exported_at: *id005
+        user:
+          $ref: '#/components/schemas/MeResponse'
+        settings:
+          type: array
+          items:
+            $ref: '#/components/schemas/SettingResponse'
+        history:
+          type: array
+          items:
+            $ref: '#/components/schemas/HistoryItemResponse'
+      required:
+      - exported_at
+      - user
+      - settings
+      - history
+    DeleteAccountRequest:
+      type: object
+      properties:
+        confirm:
+          type: boolean
+          enum:
+          - true
+        confirmation_token:
+          type: string
+      required:
+      - confirm
