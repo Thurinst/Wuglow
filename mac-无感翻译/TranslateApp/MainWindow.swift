@@ -238,7 +238,7 @@ private final class HistoryRowView: DesignSystem.PressableRowView {
                      yRadius: DesignSystem.rowRadius).fill()
     }
 }
-final class MainWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate, NSControlTextEditingDelegate, NSTextViewDelegate {
+final class MainWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate, NSControlTextEditingDelegate, NSTextFieldDelegate, NSTextViewDelegate {
 
     private let inputView = NSTextView()
     private let outputView = NSTextView()
