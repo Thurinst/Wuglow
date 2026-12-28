@@ -527,10 +527,12 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             settingsCard("朗读", [
                 speechEngineRow!,
                 setRow("英文发音",
-                       "默认美式（en-US），可改英式（en-GB）。口音对系统"
-                       + "语音生效：英文音色列表只显示该口音的音色，"
-                       + "英文单词始终按此口音用系统语音朗读；"
-                       + "DeepSeek 无 locale 参数、不受此设置影响。",
+                       "默认美式（en-US），可改英式（en-GB）。路由规则："
+                       + "英文单词与 2~3 词短语始终按此口音用系统语音"
+                       + "（发音确定）；长句及中文按上方引擎设置，选 "
+                       + "DeepSeek 时用 DeepSeek（无 locale 参数、不受口音"
+                       + "影响），失败/无 Key/超长改系统语音并明示，"
+                       + "不静默切换。弹窗与记忆页显示每次实际引擎。",
                        controlGroup([englishAccentPopup])),
                 setRow("系统音色（中文 / 英文）",
                        "中英文分开选，可试听；英文只列所选口音音色。"
@@ -687,7 +689,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         refreshTTSCacheLabel()
         // p2z 回退明示：试听/朗读改用系统语音时状态行写明实际来源
         NotificationCenter.default.addObserver(
-            forName: .speechDidFallbackToSystem, object: nil, queue: .main
+            forName: .speechDidUseEngine, object: nil, queue: .main
         ) { [weak self] note in
             if let msg = note.userInfo?["message"] as? String {
                 self?.speechStatusLabel.stringValue = msg

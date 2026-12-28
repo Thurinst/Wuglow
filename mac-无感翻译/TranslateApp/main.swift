@@ -352,11 +352,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 case .success(let translated):
                     self.popup.showResult(translated, engineName: primary.engine.displayName)
                     self.lastTranslatedResult = translated
-                    let alternates: [(title: String, text: String)] = results.filter { $0.engine != primary.engine }.compactMap { item in
-                        if case .success(let value) = item.result { return (item.engine.displayName, value) }
-                        return nil
+                    // 对照诚实化：失败引擎显示失败行；整词已教译法只标
+                    // 「已教译法」，不把同一译法冒充多引擎独立结果
+                    var shown: [(title: String, text: String)] = []
+                    if TranslationService.shared.taughtTranslation(for: text) != nil {
+                        shown.append(("已教译法", translated))
+                    } else {
+                        shown = results.filter { $0.engine != primary.engine }.map { item in
+                            switch item.result {
+                            case .success(let value):
+                                return (item.engine.displayName, value)
+                            case .failure(let error):
+                                return (item.engine.displayName + "（失败）",
+                                        "该引擎翻译失败：\(error.localizedDescription)")
+                            }
+                        }
                     }
-                    var shown = alternates
                     if let why = TranslationService.shared.memoryExplanation(for: text) {
                         shown.insert(("为什么这样译", why.replacingOccurrences(
                             of: "为什么这样译：", with: "")), at: 0)

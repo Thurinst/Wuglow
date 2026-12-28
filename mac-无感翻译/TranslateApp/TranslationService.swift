@@ -343,6 +343,11 @@ final class TranslationService: @unchecked Sendable {
         DataLayer.shared.memoryContext(for: text).explanation
     }
 
+    /// 整词命中已教译法：各引擎都会返回同一译法，对照须明示不冒充多引擎
+    func taughtTranslation(for text: String) -> String? {
+        DataLayer.shared.memoryContext(for: text).exactTranslation
+    }
+
     /// 指定源/目标语言 + 指定引擎的翻译（多引擎对照和主窗口用）。
     /// source/target 取 "auto" / "zh" / "en"；Google 的 target 内部再转 zh-CN。
     /// 总步骤 3 记忆注入：整词命中已教译法直接采用；AI 提示词注入术语表；

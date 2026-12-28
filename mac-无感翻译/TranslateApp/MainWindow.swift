@@ -993,7 +993,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         pageContainer.dynamicBackground = DesignSystem.windowBackground
         window?.backgroundColor = DesignSystem.windowBackground
         NotificationCenter.default.addObserver(
-            forName: .speechDidFallbackToSystem, object: nil, queue: .main
+            forName: .speechDidUseEngine, object: nil, queue: .main
         ) { [weak self] note in
             if let msg = note.userInfo?["message"] as? String {
                 self?.setStatus(msg)

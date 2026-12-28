@@ -209,8 +209,26 @@ enum SpeechRouting {
             $0.isLetter && $0.isASCII || $0 == "-" || $0 == "'"
         } && t.contains { $0.isLetter }
     }
+    /// A1：英文单词与 2~3 词短语走系统语音（确定性发音）；
+    /// 4 词以上长句与中文按用户引擎配置。
+    static func englishWordCount(_ text: String) -> Int? {
+        let words = text.split(whereSeparator: { $0.isWhitespace })
+        guard !words.isEmpty,
+              words.allSatisfy({ isSingleEnglishWord(String($0)) })
+        else { return nil }
+        return words.count
+    }
     static func shouldUseSystemVoice(text: String, lang: String) -> Bool {
-        lang == "en" && isSingleEnglishWord(text)
+        guard lang == "en", let n = englishWordCount(text) else { return false }
+        return n <= 3
+    }
+    /// 实际引擎明示文案：设置与实际不得静默不一致。
+    static func actualEngineMessage(engine: String, accent: EnglishAccent,
+                                    fallback: SpeechFallbackReason?) -> String {
+        if let fallback { return fallback.userMessage }
+        return engine == "deepseek"
+            ? "本次朗读：DeepSeek 语音"
+            : "本次朗读：系统语音（\(accent.displayName)）"
     }
 }
 
@@ -220,10 +238,19 @@ enum SpeechRouting {
 /// （真机视频 brake 每次读法不同）。已合成音频按
 /// 引擎+音色+语言+归一化文本缓存复用，之后每次点击播同一份音频。
 enum TTSCacheKey {
+    /// A2：保留大小写（US/us 不同读音不得碰撞），仅去首尾空白；
+    /// 引擎+音色+语言（含口音 locale）+原文共同决定键。
     static func make(engine: String, voiceID: String, lang: String, text: String) -> String {
         let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
         return [engine, voiceID, lang, normalized].joined(separator: "|")
+    }
+}
+
+/// A2 内存缓存容量：最多 50 段，超限按最久未用淘汰（落盘不受影响）。
+enum TTSCachePolicy {
+    static let maxMemoryEntries = 50
+    static func evictions(order: [String], limit: Int = maxMemoryEntries) -> [String] {
+        order.count > limit ? Array(order.prefix(order.count - limit)) : []
     }
 }
 
@@ -507,7 +534,17 @@ enum PopupLogic {
     }
     /// 「为什么这样译」是记忆说明行，点选不能把说明换成主译文
     static func isSwitchableAlternate(title: String) -> Bool {
-        title != "为什么这样译"
+        title != "为什么这样译" && title != "已教译法"
+            && !title.hasSuffix("（失败）")
+    }
+    /// A3 对照行诚实化：已教译法/失败行明确标识，不冒充引擎独立结果。
+    static func alternateDisplayTitle(_ title: String) -> String {
+        title == "已教译法" ? "已教译法（记忆）" : title
+    }
+    /// 主动取消不算失败（关窗/Esc/新划词取消解释追问时不报错）。
+    static func isCancellation(_ error: Error) -> Bool {
+        error is CancellationError
+            || (error as NSError).code == NSURLErrorCancelled
     }
     /// 对照行引擎短名：全名太长（Google 免费机翻…）会挤掉译文
     static func shortEngineName(title: String) -> String {

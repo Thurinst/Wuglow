@@ -101,6 +101,7 @@ final class MemoryPanelWindowController: NSWindowController,
     private let speakTranslationButton = DesignSystem.protoButton("🔊 译文")
     private let copyDetailButton = DesignSystem.protoButton("复制译法")
     private let correctDetailButton = DesignSystem.protoButton("纠正译法")
+    private let regenerateDetailButton = DesignSystem.protoButton("重新生成读音")
     private let addReviewButton = DesignSystem.protoButton(
         "加入今日复习", primary: true, small: false)
     private let confirmDetailCandidateButton =
@@ -369,8 +370,12 @@ final class MemoryPanelWindowController: NSWindowController,
         copyDetailButton.action = #selector(copyDetailTranslation)
         correctDetailButton.target = self
         correctDetailButton.action = #selector(correctDetail)
+        regenerateDetailButton.target = self
+        regenerateDetailButton.action = #selector(regenerateDetailAudio)
+        regenerateDetailButton.toolTip = "单条重新合成 DeepSeek 读音，成功才替换旧音频"
         let detailButtons = buttonRow([speakOriginalButton, speakTranslationButton,
-                                       copyDetailButton, correctDetailButton])
+                                       copyDetailButton, correctDetailButton,
+                                       regenerateDetailButton])
         addReviewButton.target = self
         addReviewButton.action = #selector(addSelectedToReview)
         let detailStack = NSStackView(views: [detailScroll, detailButtons,
@@ -689,6 +694,14 @@ final class MemoryPanelWindowController: NSWindowController,
         tableCard.setContentCompressionResistancePriority(.required, for: .vertical)
         updateDetailButtons()
         rootView = container
+        // A1 记忆页实际引擎接收端：朗读/回退明示到反馈行，成功覆盖旧提示
+        NotificationCenter.default.addObserver(
+            forName: .speechDidUseEngine, object: nil, queue: .main
+        ) { [weak self] note in
+            if let msg = note.userInfo?["message"] as? String {
+                self?.setFeedback(msg)
+            }
+        }
     }
 
     @objc private func toggleAdvanced() {
@@ -1101,6 +1114,7 @@ final class MemoryPanelWindowController: NSWindowController,
         speakTranslationButton.isEnabled = hasTranslation
         copyDetailButton.isEnabled = hasTranslation
         correctDetailButton.isEnabled = hasDetail
+        regenerateDetailButton.isEnabled = hasTranslation
         addReviewButton.isEnabled = hasDetail
         confirmDetailCandidateButton.title =
             MemoryFlow.candidateButtonTitle(status: status)
@@ -1132,6 +1146,19 @@ final class MemoryPanelWindowController: NSWindowController,
                                    language: detailTranslationLang,
                                    kind: .translation, trigger: "manual",
                                    entry: "memory")
+    }
+
+    @objc private func regenerateDetailAudio() {
+        guard let detail = selectedDetail,
+              !detail.presentation.translation.isEmpty else { return }
+        regenerateDetailButton.isEnabled = false
+        setFeedback("正在重新生成读音…")
+        SpeechService.shared.regenerateAudio(
+            text: detail.presentation.translation,
+            language: detailTranslationLang) { [weak self] _, msg in
+            self?.regenerateDetailButton.isEnabled = true
+            self?.setFeedback(msg)
+        }
     }
 
     @objc private func copyDetailTranslation() {

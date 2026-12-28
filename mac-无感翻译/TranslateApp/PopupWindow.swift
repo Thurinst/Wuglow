@@ -77,6 +77,8 @@ final class PopupWindow: NSPanel {
     private var explanationError = ""
     private var explainTask: Task<Void, Never>?
     private var followUpTask: Task<Void, Never>?
+    private var followUpSending = false
+    private var regenerateButton: NSButton!
     private var generation = 0
 
     /// 非激活 panel 允许自身成 key（点纠正/追问输入框可打字），
@@ -264,11 +266,16 @@ final class PopupWindow: NSPanel {
             "生成解释", small: true, target: self,
             action: #selector(generateExplanation))
         explanationGenerateButton.isHidden = true
+        regenerateButton = DesignSystem.protoButton(
+            "重新生成读音", small: true, target: self,
+            action: #selector(regeneratePronunciation))
+        regenerateButton.toolTip = "DeepSeek 长句/中文读音读错时单条重新合成，成功才替换旧音频"
         expandStack.orientation = .vertical
         expandStack.alignment = .leading
         expandStack.spacing = 10
         expandStack.translatesAutoresizingMaskIntoConstraints = false
         [divider, explanationHeader, explanationLabel, explanationGenerateButton,
+         regenerateButton,
          correctionTitle, correctionRow, followUpSection, alternatesSection,
          statusLabel]
             .forEach { expandStack.addArrangedSubview($0) }
@@ -356,7 +363,7 @@ final class PopupWindow: NSPanel {
         }
 
         fallbackObserver = NotificationCenter.default.addObserver(
-            forName: .speechDidFallbackToSystem, object: nil, queue: .main
+            forName: .speechDidUseEngine, object: nil, queue: .main
         ) { [weak self] note in
             guard let self, self.isVisible,
                   let msg = note.userInfo?["message"] as? String else { return }
@@ -444,6 +451,10 @@ final class PopupWindow: NSPanel {
                 title.textColor = DesignSystem.mutedText
             }
             statusLabel.textColor = DesignSystem.faintText
+            fallbackLabel.textColor = DesignSystem.protoAmber
+            pinMarker.textColor = DesignSystem.protoText
+            spinner.appearance = contentView.effectiveAppearance
+            invalidateShadow()
             for field in [correctionField, followUpField] {
                 field.textColor = DesignSystem.protoText
                 if let placeholder = field.placeholderString {
@@ -499,14 +510,18 @@ final class PopupWindow: NSPanel {
         } else {
             explanationLabel.stringValue = "展开后生成解释…"
         }
+        explanationGenerateButton.title =
+            explanationError.isEmpty ? "生成解释" : "重试解释"
         explanationGenerateButton.isHidden = !(
             expanded && hasAI && currentExplanation.isEmpty
-            && explanationError.isEmpty && !explainLoading
-            && !TranslateSettings.shared.popupShowExplanation)
+            && !explainLoading
+            && (!explanationError.isEmpty
+                || !TranslateSettings.shared.popupShowExplanation))
         correctionField.isEnabled = hasResult && !correctionSaving
         correctionSaveButton.isEnabled = hasResult && !correctionSaving
-        followUpField.isEnabled = hasAI
-        followUpSendButton.isEnabled = hasAI
+        followUpField.isEnabled = hasAI && !followUpSending
+        followUpSendButton.isEnabled = hasAI && !followUpSending
+        followUpSendButton.title = followUpSending ? "发送中…" : "发送"
         followUpField.placeholderString = hasAI ? "继续提问" : "未配置 AI 引擎，继续提问不可用"
         DesignSystem.stylePlaceholder(followUpField)
         followUpAnswerLabel.isHidden = followUpAnswerLabel.stringValue.isEmpty
@@ -561,8 +576,11 @@ final class PopupWindow: NSPanel {
                 await MainActor.run {
                     guard let self, self.generation == gen else { return }
                     self.explainLoading = false
-                    self.explanationError =
-                        "解释生成失败：\(error.localizedDescription)"
+                    // 主动取消（关窗/Esc/新划词）不显示生成失败
+                    if !PopupLogic.isCancellation(error) {
+                        self.explanationError =
+                            "解释生成失败：\(error.localizedDescription)"
+                    }
                     self.refreshExpandVisibility()
                     if self.isVisible { self.resizeToContent() }
                 }
@@ -572,14 +590,15 @@ final class PopupWindow: NSPanel {
 
     @objc private func sendFollowUp() {
         let q = followUpField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty, !currentOriginal.isEmpty else { return }
+        guard !q.isEmpty, !currentOriginal.isEmpty, !followUpSending else { return }
         guard TranslateSettings.shared.hasAPIKeyConfigured else {
             followUpAnswerLabel.stringValue = "未配置 AI 引擎，继续提问不可用。"
             refreshExpandVisibility()
             resizeToContent()
             return
         }
-        followUpField.stringValue = ""
+        // 发送中保留输入、禁止重复提交；成功才清空，失败可改后重发
+        followUpSending = true
         let gen = generation
         let orig = currentOriginal, trans = currentTranslation, expl = currentExplanation
         followUpAnswerLabel.stringValue = "正在回答…"
@@ -592,6 +611,8 @@ final class PopupWindow: NSPanel {
                     original: orig, translation: trans, explanation: expl, question: q)
                 await MainActor.run {
                     guard let self, self.generation == gen else { return }
+                    self.followUpSending = false
+                    self.followUpField.stringValue = ""
                     self.currentExplanation = (expl.isEmpty ? "" : expl + "\n\n")
                         + "问：\(q)\n答：\(ans)"
                     self.followUpAnswerLabel.stringValue = "问：\(q)\n答：\(ans)"
@@ -601,8 +622,13 @@ final class PopupWindow: NSPanel {
             } catch {
                 await MainActor.run {
                     guard let self, self.generation == gen else { return }
-                    self.followUpAnswerLabel.stringValue =
-                        "追问失败：\(error.localizedDescription)"
+                    self.followUpSending = false
+                    if PopupLogic.isCancellation(error) {
+                        self.followUpAnswerLabel.stringValue = ""
+                    } else {
+                        self.followUpAnswerLabel.stringValue =
+                            "追问失败：\(error.localizedDescription)（输入已保留，可重试）"
+                    }
                     self.refreshExpandVisibility()
                     if self.isVisible { self.resizeToContent() }
                 }
@@ -632,6 +658,7 @@ final class PopupWindow: NSPanel {
                   self.currentOriginal == orig else { return }
             self.correctionSaving = false
             if ok {
+                self.invalidateExplanation()
                 self.currentTranslation = correct
                 self.setResultText(correct)
                 self.correctionField.stringValue = correct
@@ -644,6 +671,31 @@ final class PopupWindow: NSPanel {
             }
             self.refreshExpandVisibility()
             if self.isVisible { self.resizeToContent() }
+        }
+    }
+
+    /// 切换译文/纠正后旧解释失效，避免解释对应旧译文
+    private func invalidateExplanation() {
+        explainTask?.cancel(); explainTask = nil
+        explainLoading = false
+        currentExplanation = ""
+        explanationError = ""
+    }
+
+    @objc private func regeneratePronunciation() {
+        // 重新生成当前译文读音（DeepSeek 长句/中文）；结果明示到状态行
+        guard !currentTranslation.isEmpty else { return }
+        let target = TranslationService.shared.targetLanguage(for: currentOriginal)
+        regenerateButton.isEnabled = false
+        statusLabel.stringValue = "正在重新生成读音…"
+        SpeechService.shared.regenerateAudio(
+            text: currentTranslation,
+            language: target == "en" ? "en-US" : "zh-CN") { [weak self] _, msg in
+            self?.regenerateButton.isEnabled = true
+            self?.statusLabel.stringValue = msg
+            self?.fallbackLabel.stringValue = msg
+            self?.fallbackLabel.isHidden = false
+            if self?.isVisible == true { self?.resizeToContent() }
         }
     }
 
@@ -689,18 +741,30 @@ final class PopupWindow: NSPanel {
         statusLabel.stringValue = pinned ? "已置顶" : currentEngineName
         refreshExpandVisibility()
     }
-    @objc private func closePopup() { SpeechService.shared.stop(); orderOut(nil) }
+    /// 关闭/隐藏/Esc 统一取消解释/追问异步任务（主动取消不报错）
+    private func cancelExpandTasks() {
+        generation += 1
+        explainTask?.cancel(); explainTask = nil
+        followUpTask?.cancel(); followUpTask = nil
+        explainLoading = false
+        followUpSending = false
+    }
+    @objc private func closePopup() {
+        cancelExpandTasks(); SpeechService.shared.stop(); orderOut(nil)
+    }
 
     /// Esc 关闭：停朗读并关弹窗（截图会话有自己的 Esc 监听，互不影响）
-    private func dismissByEsc() { SpeechService.shared.stop(); orderOut(nil) }
+    private func dismissByEsc() {
+        cancelExpandTasks(); SpeechService.shared.stop(); orderOut(nil)
+    }
 
     /// 对外隐藏：右键出菜单、切换 App 等场景调用
-    func hide() { orderOut(nil) }
+    func hide() { cancelExpandTasks(); orderOut(nil) }
     /// 右键菜单等外部场景：置顶时不消失（紧急取消仍走 hide 强关）
-    func hideIfNotPinned() { if !pinned { orderOut(nil) } }
+    func hideIfNotPinned() { if !pinned { hide() } }
     var isPinned: Bool { pinned }
 
-    override func cancelOperation(_ sender: Any?) { SpeechService.shared.stop(); orderOut(nil) }
+    override func cancelOperation(_ sender: Any?) { dismissByEsc() }
 
     /// Demo 340，窄屏按 max-width: calc(100% - 40px) 收缩
     static func popupWidth() -> CGFloat {
@@ -724,6 +788,8 @@ final class PopupWindow: NSPanel {
         currentOriginal = original
         hasResult = false
         expanded = false
+        pinned = false // 置顶仅当前弹窗，新划词自动重置
+        followUpSending = false
         alternates = []
         selectedAlternateTitle = nil
         rebuildAlternateRows()
@@ -840,7 +906,7 @@ final class PopupWindow: NSPanel {
         for (index, item) in alternates.enumerated() {
             let switchable = PopupLogic.isSwitchableAlternate(title: item.title)
             let row = AlternateRowView(
-                engine: PopupLogic.shortEngineName(title: item.title),
+                engine: PopupLogic.alternateDisplayTitle(item.title),
                 text: item.text, switchable: switchable,
                 selected: selectedAlternateTitle == item.title) { [weak self] in
                 self?.selectAlternate(at: index)
@@ -854,6 +920,7 @@ final class PopupWindow: NSPanel {
         guard alternates.indices.contains(index) else { return }
         let item = alternates[index]
         guard PopupLogic.isSwitchableAlternate(title: item.title) else { return }
+        invalidateExplanation()
         currentTranslation = item.text
         currentEngineName = item.title
         selectedAlternateTitle = item.title

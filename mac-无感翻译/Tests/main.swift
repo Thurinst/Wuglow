@@ -1532,8 +1532,17 @@ do {
 
 // p2v TTS 缓存键：同文本同音色同键（大小写/首尾空白归一），换音色/语言不同键
 check(TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "en", text: " brake ")
-      == TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "en", text: "Brake"),
-      "tts cache key same text same voice")
+      == TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "en", text: "brake"),
+      "tts cache key trims whitespace")
+check(TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "en-US", text: "US")
+      != TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "en-US", text: "us"),
+      "tts cache key case sensitive US vs us")
+check(TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "en-US", text: "brake")
+      != TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "en-GB", text: "brake"),
+      "tts cache key differs by accent locale")
+check(TTSCachePolicy.evictions(order: ["a","b","c"], limit: 2) == ["a"]
+      && TTSCachePolicy.evictions(order: ["a"], limit: 50).isEmpty,
+      "tts memory cache eviction limit")
 check(TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "en", text: "brake")
       != TTSCacheKey.make(engine: "deepseek", voiceID: "tide", lang: "en", text: "brake"),
       "tts cache key differs by voice")
@@ -1557,8 +1566,19 @@ check(SpeechRouting.shouldUseSystemVoice(text: "brake", lang: "en"),
       "english word routes to system voice")
 check(SpeechRouting.shouldUseSystemVoice(text: "well-known", lang: "en"),
       "hyphenated word routes to system voice")
-check(!SpeechRouting.shouldUseSystemVoice(text: "brake fluid", lang: "en"),
-      "english phrase not forced to system voice")
+check(SpeechRouting.shouldUseSystemVoice(text: "brake fluid", lang: "en"),
+      "english 2-word phrase routes to system voice")
+check(SpeechRouting.shouldUseSystemVoice(text: "brake fluid level", lang: "en"),
+      "english 3-word phrase routes to system voice")
+check(!SpeechRouting.shouldUseSystemVoice(text: "check the brake fluid level", lang: "en"),
+      "english long sentence follows engine setting")
+check(SpeechRouting.actualEngineMessage(engine: "system", accent: .american, fallback: nil)
+        .contains("系统语音")
+      && SpeechRouting.actualEngineMessage(engine: "deepseek", accent: .american, fallback: nil)
+        .contains("DeepSeek")
+      && SpeechRouting.actualEngineMessage(engine: "system", accent: .american, fallback: .requestFailed)
+        .contains("已改用系统语音"),
+      "actual engine message transparent")
 check(!SpeechRouting.shouldUseSystemVoice(text: "刹车", lang: "zh"),
       "chinese not forced by english word rule")
 check(!SpeechRouting.isSingleEnglishWord("brake."),
@@ -1590,6 +1610,15 @@ check(TTSCacheSummary.text(fileCount: 3, totalBytes: 2_097_152)
         .contains("3 段") && TTSCacheSummary.text(
             fileCount: 3, totalBytes: 2_097_152).contains("2.0 MB"),
       "tts cache summary count and size")
+
+check(!PopupLogic.isSwitchableAlternate(title: "已教译法")
+      && !PopupLogic.isSwitchableAlternate(title: "DeepL API（失败）")
+      && PopupLogic.alternateDisplayTitle("已教译法").contains("记忆"),
+      "alternate taught/failure not switchable")
+check(PopupLogic.isCancellation(CancellationError())
+      && PopupLogic.isCancellation(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled))
+      && !PopupLogic.isCancellation(NSError(domain: "x", code: 1)),
+      "popup cancellation detection")
 
 print(failures == 0 ? "ALL PASS" : "\(failures) FAILURES")
 exit(failures == 0 ? 0 : 1)

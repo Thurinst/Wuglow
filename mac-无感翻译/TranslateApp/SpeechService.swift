@@ -7,6 +7,11 @@ extension Notification.Name {
     /// 不再静默切换发音体系。
     static let speechDidFallbackToSystem =
         Notification.Name("com.pudding.wuganfanyi.speechFallback")
+    /// A1 实际引擎：每次朗读真正开始播放时发出（系统/DeepSeek/回退），
+    /// userInfo["message"] 明示文案、["isFallback"] 是否回退；
+    /// 成功朗读以新文案覆盖旧错误提示，不静默切换。
+    static let speechDidUseEngine =
+        Notification.Name("com.pudding.wuganfanyi.speechActualEngine")
 }
 
 /// 全局共享朗读器：系统语音（AVSpeechSynthesizer）与 DeepSeek 官方 TTS 二选一。
@@ -36,15 +41,48 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
     // p2v DeepSeek 已合成音频缓存（内存+落盘）：生成式 TTS 每次重新
     // 合成发音会漂移（brake 每次读法不同），同文本同音色复用同一份
     private var ttsMemoryCache: [String: Data] = [:]
+    private var ttsMemoryOrder: [String] = [] // LRU，最近使用在末尾
+
+    private func cacheInMemory(_ key: String, _ data: Data) {
+        ttsMemoryCache[key] = data
+        ttsMemoryOrder.removeAll { $0 == key }
+        ttsMemoryOrder.append(key)
+        for evict in TTSCachePolicy.evictions(order: ttsMemoryOrder) {
+            ttsMemoryCache.removeValue(forKey: evict)
+            ttsMemoryOrder.removeAll { $0 == evict }
+        }
+    }
+    private func memoryCached(_ key: String) -> Data? {
+        guard let data = ttsMemoryCache[key] else { return nil }
+        ttsMemoryOrder.removeAll { $0 == key }
+        ttsMemoryOrder.append(key)
+        return data
+    }
 
     /// 回退明示（主线程发通知，界面状态行显示本次实际来源）
     private func surfaceFallback(_ reason: SpeechFallbackReason) {
         guard reason.shouldSurface else { return }
+        surfaceActual(engine: "system", fallback: reason)
         DispatchQueue.main.async {
             NotificationCenter.default.post(
                 name: .speechDidFallbackToSystem, object: nil,
                 userInfo: ["message": reason.userMessage,
                            "reason": reason.rawValue])
+        }
+    }
+
+    /// A1 实际引擎明示：每次成功开始播放都发，覆盖上次错误提示。
+    private func surfaceActual(engine: String,
+                               fallback: SpeechFallbackReason? = nil) {
+        let msg = SpeechRouting.actualEngineMessage(
+            engine: engine,
+            accent: TranslateSettings.shared.englishAccent,
+            fallback: fallback)
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(
+                name: .speechDidUseEngine, object: nil,
+                userInfo: ["message": msg, "engine": engine,
+                           "isFallback": fallback != nil])
         }
     }
 
@@ -68,6 +106,7 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
     @discardableResult
     func clearTTSCache() -> Int {
         ttsMemoryCache.removeAll()
+        ttsMemoryOrder.removeAll()
         guard let dir = ttsCacheURL(key: "x")?.deletingLastPathComponent(),
               let files = try? FileManager.default.contentsOfDirectory(
                 at: dir, includingPropertiesForKeys: nil)
@@ -79,6 +118,51 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
             }
         }
         return removed
+    }
+
+    /// A2 单条重新生成：绕缓存重新合成，成功才替换旧音频
+    /// （fetch 仅成功时写缓存），失败保留旧音频并明示。
+    /// 不记朗读点击、不碰历史/记忆/统计。仅 DeepSeek 路径有意义：
+    /// 英文单词/短语走系统语音无缓存，直接明示无需重生成。
+    func regenerateAudio(text: String, language: String,
+                         completion: @escaping (Bool, String) -> Void) {
+        let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lang = language.hasPrefix("zh") ? "zh" : "en"
+        guard !normalized.isEmpty else {
+            completion(false, "没有可重新生成的读音"); return
+        }
+        if SpeechRouting.shouldUseSystemVoice(text: normalized, lang: lang) {
+            completion(false, "英文单词/短语用系统语音朗读，无缓存音频需重新生成")
+            return
+        }
+        let settings = TranslateSettings.shared
+        guard settings.speechEngine == "deepseek",
+              !settings.resolvedDeepSeekTTSKey.isEmpty else {
+            completion(false, "当前未使用 DeepSeek 语音，无缓存音频需重新生成")
+            return
+        }
+        stop()
+        let gen = generation
+        let cacheLang = lang == "en" ? settings.englishAccent.locale : lang
+        fetchDeepSeekAudio(text: normalized, voiceID: settings.deepSeekVoice,
+                           lang: cacheLang, allowCache: false) { [weak self] data in
+            guard let self else { return }
+            // 已被新朗读 supersede：新音频已成功替换缓存，但不抢播
+            if self.generation != gen {
+                completion(data != nil,
+                           data != nil ? "已重新生成读音并替换旧音频"
+                                       : "重新生成失败，已保留旧音频")
+                return
+            }
+            if let data, self.playAudio(data) {
+                self.surfaceActual(engine: "deepseek")
+                completion(true, "已重新生成读音并替换旧音频")
+            } else if data != nil {
+                completion(false, "新音频播放失败，已保留旧音频")
+            } else {
+                completion(false, "重新生成失败，已保留旧音频")
+            }
+        }
     }
 
     private struct PendingPlayback {
@@ -288,6 +372,7 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
                           self.gate.isActive(id: id) else { return }
                     if let data, self.playAudio(data) {
                         self.pending?.startedAt = Date()
+                        self.surfaceActual(engine: "deepseek")
                         return
                     }
                     // 失败先重试一次再回退：偶发失败直接回退系统语音会
@@ -300,25 +385,24 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
                               self.gate.isActive(id: id) else { return }
                         if let retryData, self.playAudio(retryData) {
                             self.pending?.startedAt = Date()
+                            self.surfaceActual(engine: "deepseek")
                             return
                         }
                         self.pending = nil
-                        // p2z 回退可见：有音频却播不出 vs 请求失败分开明示
-                        self.surfaceFallback(retryData != nil
-                            ? .playbackFailed : .requestFailed)
+                        // 回退可见：有音频却播不出 vs 请求失败分开明示
                         self.speakWithSystemVoice(
                             normalized, language: language, voiceIdentifier: nil,
-                            kind: kind, trigger: trigger, entry: entry, gateID: id)
+                            kind: kind, trigger: trigger, entry: entry, gateID: id,
+                            fallbackReason: retryData != nil
+                                ? .playbackFailed : .requestFailed)
                     }
                     return
                 }
             } else {
-                if let upfrontFallback {
-                    self.surfaceFallback(upfrontFallback)
-                }
                 self.speakWithSystemVoice(
                     normalized, language: language, voiceIdentifier: nil,
-                    kind: kind, trigger: trigger, entry: entry, gateID: id)
+                    kind: kind, trigger: trigger, entry: entry, gateID: id,
+                    fallbackReason: upfrontFallback)
             }
         }
     }
@@ -375,7 +459,8 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
                                       voiceIdentifier: String?,
                                       kind: PlaybackKind? = nil,
                                       trigger: String? = nil, entry: String? = nil,
-                                      gateID: Int = 0) {
+                                      gateID: Int = 0,
+                                      fallbackReason: SpeechFallbackReason? = nil) {
         let utter = AVSpeechUtterance(string: text)
         // 固定语言地区/速率/音调/音量：调用方传 en/zh 简写时不让
         // 系统按当前默认地区漂移，同文本每次同一发音参数
@@ -398,6 +483,15 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
         activeUtterance = utter
         activeGateID = gateID
         synthesizer.speak(utter)
+        // A1：正常朗读明示实际引擎（试听 kind=nil 不刷状态行）；
+        // 回退时文案含原因，成功朗读覆盖上次错误提示
+        if kind != nil {
+            if let fallbackReason {
+                surfaceFallback(fallbackReason)
+            } else {
+                surfaceActual(engine: "system")
+            }
+        }
     }
 
     /// DeepSeek 官方 TTS：POST /v1/tools/tts，voice_id=stella/tide，返回 WAV。
@@ -418,13 +512,13 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
         let cacheKey = TTSCacheKey.make(
             engine: "deepseek", voiceID: voiceID, lang: lang, text: text)
         if allowCache {
-            if let cached = ttsMemoryCache[cacheKey] {
+            if let cached = memoryCached(cacheKey) {
                 completion(cached); return
             }
             if let url = ttsCacheURL(key: cacheKey),
                let data = try? Data(contentsOf: url), data.count > 44,
                data.prefix(4) == Data("RIFF".utf8) {
-                ttsMemoryCache[cacheKey] = data
+                cacheInMemory(cacheKey, data)
                 completion(data); return
             }
         }
@@ -452,7 +546,7 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
                    data.prefix(4) == Data("RIFF".utf8) {
                     // 合成成功即缓存：之后同文本同音色播同一份音频，
                     // 发音不再每次漂移，也不再重复计费/等待
-                    self?.ttsMemoryCache[cacheKey] = data
+                    self?.cacheInMemory(cacheKey, data)
                     if let url = self?.ttsCacheURL(key: cacheKey) {
                         try? FileManager.default.createDirectory(
                             at: url.deletingLastPathComponent(),
