@@ -273,7 +273,8 @@ enum DesignSystem {
     }
     /// 原型 .btn：自绘（NSButton rounded 是系统灰胶囊，与 demo card2 底+
     /// 边框+9 圆角不一致）；宽=文字+32（small +22），高 34/28，文字居中。
-    final class ProtoButton: NSButton {
+    // 非 final：SettingsView.HotkeyRecordButton 继承它做快捷键录制钮（p2z）
+    class ProtoButton: NSButton {
         var primary = false; var smallBtn = false; var danger = false
         // p2u 按下动效：高亮+内缩，松开恢复，点击可感知
         private(set) var isPressed = false {
