@@ -326,7 +326,13 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
                            styleMask: [.titled, .closable, .miniaturizable, .resizable],
                            backing: .buffered, defer: false)
         win.title = "无感翻译"
-        win.minSize = NSSize(width: 760, height: 520)
+        win.minSize = NSSize(width: SidebarPage.minWindowWidth,
+                             height: SidebarPage.minWindowHeight)
+        win.contentMinSize = NSSize(width: SidebarPage.minWindowWidth,
+                                    height: SidebarPage.minWindowHeight)
+        // 禁用内容 fitting 驱动的自动缩放：窗口尺寸只由用户拖拽决定，
+        // 且不得低于最小宽高（p3c）。
+        win.contentResizeIncrements = NSSize(width: 1, height: 1)
         win.center()
         self.init(window: win)
         buildUI()
@@ -1141,27 +1147,44 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
 
     @objc private func windowDidResize() { applySidebarCollapse() }
 
-    /// 窄窗侧边栏收为 64 图标栏（原型 @media），宽窗恢复 216 图标+文字
+    /// p3c：侧栏固定 216 不折叠；窗口低于最小尺寸立即钳回。
     private func applySidebarCollapse() {
-        guard let width = window?.frame.width else { return }
-        let target = SidebarPage.sidebarWidth(windowWidth: width)
-        navSidebarWidth?.constant = target
-        navCollapsed = target == SidebarPage.collapsedWidth
-        for row in navGroupRows { row.isHidden = navCollapsed }
-        // 折叠时分组留白一并收起，图标行保持原型 gap 2
+        enforceMinWindowSize()
+        navSidebarWidth?.constant = SidebarPage.expandedWidth
+        navCollapsed = false
+        for row in navGroupRows { row.isHidden = false }
         if let stack = navStackView {
             for (index, view) in navViewsOrder.enumerated() {
-                if navCollapsed {
-                    stack.setCustomSpacing(2, after: view)
-                } else if navGroupRows.contains(where: { $0 === view }) {
+                if navGroupRows.contains(where: { $0 === view }) {
                     stack.setCustomSpacing(6, after: view)
                     if index > 0 {
                         stack.setCustomSpacing(14, after: navViewsOrder[index - 1])
                     }
+                } else {
+                    stack.setCustomSpacing(2, after: view)
                 }
             }
         }
         updateNavSelection()
+    }
+
+    private var enforcingMinSize = false
+    /// 窗口 frame 钳到最小宽高以上，并留在屏幕可见区内。
+    private func enforceMinWindowSize() {
+        guard let window, !enforcingMinSize else { return }
+        let clamped = SidebarPage.clampedWindowSize(window.frame.size)
+        guard clamped != window.frame.size else { return }
+        enforcingMinSize = true
+        var frame = window.frame
+        frame.size = clamped
+        if let visible = window.screen?.visibleFrame {
+            frame.origin.x = min(frame.origin.x, visible.maxX - frame.width)
+            frame.origin.x = max(frame.origin.x, visible.minX)
+            frame.origin.y = min(frame.origin.y, visible.maxY - frame.height)
+            frame.origin.y = max(frame.origin.y, visible.minY)
+        }
+        window.setFrame(frame, display: true)
+        enforcingMinSize = false
     }
 
     private func updateNavSelection() {
@@ -1185,6 +1208,8 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         // 切页不改窗口大小：移出旧页/挂入新页时内容 fitting 尺寸变化会
         // 触发 AppKit 自动缩放窗口（记忆页跌破 920 侧栏折叠、卡片挤压）。
         // 保存切页前 frame，布局后若被改动则恢复，用户手动缩放不受影响。
+        // 切页前先把窄帧钳回最小尺寸，锁定目标 frame 全程不变。
+        enforceMinWindowSize()
         let savedFrame = window?.frame
         currentPage = page
         // 非当前页移出层级而非仅隐藏：隐藏视图的约束仍参与布局，
@@ -1239,6 +1264,16 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         }
         if let savedFrame, let window, window.frame != savedFrame {
             window.setFrame(savedFrame, display: false)
+        }
+        // AppKit 可能在布局后一轮才自动缩放，下一 runloop 再锁一次。
+        if let savedFrame {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let window = self.window else { return }
+                if window.frame != savedFrame {
+                    window.setFrame(savedFrame, display: false)
+                }
+                self.enforceMinWindowSize()
+            }
         }
         applySidebarCollapse()
         // 切页刷新对应数据（统计/记忆/设置与独立窗口同一数据源）

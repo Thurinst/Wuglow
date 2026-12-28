@@ -47,14 +47,21 @@ enum SidebarPage: String, CaseIterable {
         self == .memory || self == .soul || self == .identity
     }
 
-    /// 窄窗侧边栏收为图标栏的宽度阈值（窗口宽小于此值只显图标）
-    static let collapseWindowWidth: CGFloat = 920
+    /// p3c 强修：主窗口最小宽高，内容页不得把窗口缩到窄窗。
+    static let minWindowWidth: CGFloat = 1080
+    static let minWindowHeight: CGFloat = 640
+    /// 侧栏固定 216 图标+文字，任何窗口宽都不折叠（p3b 真机仍窄窗图标栏）。
     static let expandedWidth: CGFloat = 216
-    /// 原型 @media(max-width:900px) 折叠图标栏宽 64（padding 12 + 行宽 40）
-    static let collapsedWidth: CGFloat = 64
+    static let collapsedWidth: CGFloat = 216
 
     static func sidebarWidth(windowWidth: CGFloat) -> CGFloat {
-        windowWidth < collapseWindowWidth ? collapsedWidth : expandedWidth
+        expandedWidth
+    }
+
+    /// 把任意窗口尺寸钳到最小宽高以上（切页/恢复窄帧时用）。
+    static func clampedWindowSize(_ size: NSSize) -> NSSize {
+        NSSize(width: max(size.width, minWindowWidth),
+               height: max(size.height, minWindowHeight))
     }
 }
 

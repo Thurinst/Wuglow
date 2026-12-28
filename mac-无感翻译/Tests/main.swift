@@ -1349,8 +1349,15 @@ do {
           && !SidebarPage.translate.isPersonalization,
           "ui sidebar personalization group")
     check(SidebarPage.sidebarWidth(windowWidth: 800)
-          == SidebarPage.collapsedWidth,
-          "ui sidebar collapses narrow")
+          == SidebarPage.expandedWidth,
+          "ui sidebar fixed 216 narrow")
+    check(SidebarPage.clampedWindowSize(NSSize(width: 600, height: 500))
+          == NSSize(width: SidebarPage.minWindowWidth,
+                    height: SidebarPage.minWindowHeight),
+          "ui window clamped to min size")
+    check(SidebarPage.clampedWindowSize(NSSize(width: 1400, height: 900))
+          == NSSize(width: 1400, height: 900),
+          "ui window large size kept")
     check(SidebarPage.sidebarWidth(windowWidth: 1200)
           == SidebarPage.expandedWidth,
           "ui sidebar expands wide")
