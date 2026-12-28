@@ -382,8 +382,8 @@ enum DesignSystem {
     /// （labels/selectedSegment/target/action/identifier）。
     final class ProtoSegmentedControl: NSControl {
         let labels: [String]
-        var segmentDistribution: NSSegmentedControl.SegmentDistribution
-            = .fillEqually
+        enum SegmentDistribution { case fillEqually, fit }
+        var segmentDistribution: SegmentDistribution = .fillEqually
         var selectedSegment: Int = 0 {
             didSet {
                 needsDisplay = true
