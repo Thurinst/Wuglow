@@ -42,10 +42,14 @@ swiftc -O \
   TranslateApp/Data/MemoryInjection.swift \
   TranslateApp/Data/UILogic.swift \
   TranslateApp/Data/KeychainStore.swift \
+  TranslateApp/Data/LexiconService.swift \
   -lsqlite3 \
   -framework AppKit -framework AVFoundation -framework Vision -framework ServiceManagement -framework ScreenCaptureKit -framework CoreVideo -framework Security
 
 cp Info.plist "$APP/Contents/Info.plist"
+cp TranslateApp/Resources/lexicon.tsv "$APP/Contents/Resources/lexicon.tsv"
+cp TranslateApp/Resources/CMUdict-LICENSE.txt "$APP/Contents/Resources/CMUdict-LICENSE.txt"
+cp TranslateApp/Resources/WordNet-LICENSE.txt "$APP/Contents/Resources/WordNet-LICENSE.txt"
 # App 图标：由 iconset 生成 icns 放进 Resources（Info.plist CFBundleIconFile=AppIcon）
 if [ ! -d AppIcon.iconset ] && [ -d IconB64 ]; then
   mkdir -p AppIcon.iconset

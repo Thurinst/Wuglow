@@ -17,6 +17,8 @@ import AVFoundation
 final class PopupWindow: NSPanel {
     private let originalLabel = NSTextField(labelWithString: "")
     private let resultLabel = NSTextField(labelWithString: "")
+    /// 音标/词性行（本地词典，缺失隐藏不留空白）
+    private let lexiconLabel = NSTextField(labelWithString: "")
     /// 底部小灰字：平时显示引擎名，出错/操作反馈时显示对应文案
     private let statusLabel = NSTextField(labelWithString: "")
     private let spinner = NSProgressIndicator()
@@ -132,6 +134,8 @@ final class PopupWindow: NSPanel {
         }
         makeLabel(originalLabel, font: .systemFont(ofSize: 19, weight: .bold), color: DesignSystem.protoText)
         makeLabel(resultLabel, font: .systemFont(ofSize: 14.5), color: DesignSystem.protoText)
+        makeLabel(lexiconLabel, font: .systemFont(ofSize: 13), color: DesignSystem.mutedText)
+        lexiconLabel.isHidden = true
         makeLabel(explanationLabel, font: .systemFont(ofSize: 13), color: DesignSystem.protoText)
         makeLabel(followUpAnswerLabel, font: .systemFont(ofSize: 13), color: DesignSystem.protoText)
         followUpAnswerLabel.isHidden = true
@@ -181,7 +185,7 @@ final class PopupWindow: NSPanel {
         bodyStack.alignment = .leading
         bodyStack.spacing = 8
         bodyStack.translatesAutoresizingMaskIntoConstraints = false
-        [originalLabel, resultLabel].forEach { bodyStack.addArrangedSubview($0) }
+        [originalLabel, lexiconLabel, resultLabel].forEach { bodyStack.addArrangedSubview($0) }
         let bodyDoc = DesignSystem.FlippedDocumentView()
         bodyDoc.translatesAutoresizingMaskIntoConstraints = false
         bodyDoc.addSubview(bodyStack)
@@ -198,6 +202,7 @@ final class PopupWindow: NSPanel {
             bodyStack.trailingAnchor.constraint(equalTo: bodyDoc.trailingAnchor),
             bodyStack.bottomAnchor.constraint(equalTo: bodyDoc.bottomAnchor),
             originalLabel.widthAnchor.constraint(equalTo: bodyStack.widthAnchor, constant: -34), // 右上关闭钮占位
+            lexiconLabel.widthAnchor.constraint(equalTo: bodyStack.widthAnchor),
             resultLabel.widthAnchor.constraint(equalTo: bodyStack.widthAnchor),
         ])
 
@@ -445,6 +450,7 @@ final class PopupWindow: NSPanel {
             closeButton?.layer?.backgroundColor = DesignSystem.card2Background.cgColor
             closeButton?.contentTintColor = DesignSystem.mutedText
             originalLabel.textColor = DesignSystem.protoText
+            lexiconLabel.textColor = DesignSystem.mutedText
             explanationLabel.textColor = DesignSystem.protoText
             followUpAnswerLabel.textColor = DesignSystem.protoText
             for title in [explanationTitle, correctionTitle, followUpTitle, alternatesTitle] {
@@ -796,6 +802,13 @@ final class PopupWindow: NSPanel {
         expandButton.isEnabled = false
         originalLabel.stringValue = TranslateSettings.shared.showOriginal ? original : ""
         originalLabel.isHidden = !TranslateSettings.shared.showOriginal
+        if let line = LexiconService.shared.displayLine(for: original) {
+            lexiconLabel.stringValue = line
+            lexiconLabel.isHidden = false
+        } else {
+            lexiconLabel.stringValue = ""
+            lexiconLabel.isHidden = true
+        }
         setResultText("正在翻译…")
         currentEngineName = TranslateSettings.shared.engine.displayName
         statusLabel.stringValue = currentEngineName

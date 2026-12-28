@@ -247,6 +247,8 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     private let statusLabel = DesignSystem.statusLabel()
     private let alternatesLabel = NSTextField(labelWithString: "")
     private let polishHintLabel = NSTextField(labelWithString: "")
+    /// 音标/词性行（本地词典，单个英文词才显示，缺失隐藏）
+    private let lexiconLabel = NSTextField(labelWithString: "")
     /// langbar 识别提示（识别为英文 → 译为中文）与底部引擎说明
     private let detectedLabel = NSTextField(labelWithString: "")
     private let engineHintLabel = NSTextField(labelWithString: "")
@@ -579,6 +581,13 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         polishHintLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         polishHintLabel.translatesAutoresizingMaskIntoConstraints = false
 
+        lexiconLabel.font = .systemFont(ofSize: 13)
+        lexiconLabel.textColor = DesignSystem.mutedText
+        lexiconLabel.lineBreakMode = .byTruncatingTail
+        lexiconLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        lexiconLabel.translatesAutoresizingMaskIntoConstraints = false
+        lexiconLabel.isHidden = true
+
         // 义项 chips：仅真实记忆命中时出现（首条 accent，其余真实命中词条）
         chipsStack.orientation = .horizontal
         chipsStack.alignment = .centerY
@@ -729,14 +738,15 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         engineHintLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         engineHintLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        let paneStack = NSStackView(views: [langRow, polishHintLabel, inputScroll, fieldDivider, outputScroll, chipsStack, memHintView, whyPanel, alternatesLabel, actionRow, statusRow, engineHintLabel])
+        let paneStack = NSStackView(views: [langRow, polishHintLabel, inputScroll, lexiconLabel, fieldDivider, outputScroll, chipsStack, memHintView, whyPanel, alternatesLabel, actionRow, statusRow, engineHintLabel])
         paneStack.orientation = .vertical
         paneStack.alignment = .leading
         paneStack.spacing = 8
         paneStack.translatesAutoresizingMaskIntoConstraints = false
         paneStack.setCustomSpacing(14, after: langRow)
         paneStack.setCustomSpacing(4, after: polishHintLabel)
-        paneStack.setCustomSpacing(14, after: inputScroll)
+        paneStack.setCustomSpacing(6, after: inputScroll)
+        paneStack.setCustomSpacing(8, after: lexiconLabel)
         paneStack.setCustomSpacing(14, after: fieldDivider)
         paneStack.setCustomSpacing(8, after: outputScroll)
         paneStack.setCustomSpacing(14, after: chipsStack)
@@ -757,6 +767,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
             langRow.widthAnchor.constraint(equalTo: paneStack.widthAnchor),
             polishHintLabel.widthAnchor.constraint(equalTo: paneStack.widthAnchor),
             inputScroll.widthAnchor.constraint(equalTo: paneStack.widthAnchor),
+            lexiconLabel.widthAnchor.constraint(equalTo: paneStack.widthAnchor),
             outputScroll.widthAnchor.constraint(equalTo: paneStack.widthAnchor),
             fieldDivider.widthAnchor.constraint(equalTo: paneStack.widthAnchor),
             fieldDivider.heightAnchor.constraint(equalToConstant: 1),
@@ -1559,6 +1570,18 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     /// 输入框为空时显示 placeholder，有文字时隐藏
     private func updateInputPlaceholder() {
         inputPlaceholderLabel.isHidden = !inputView.string.isEmpty
+        updateLexiconLabel()
+    }
+
+    /// 单个英文词显示音标/词性，查不到或非单词隐藏整行
+    private func updateLexiconLabel() {
+        if let line = LexiconService.shared.displayLine(for: inputView.string) {
+            lexiconLabel.stringValue = line
+            lexiconLabel.isHidden = false
+        } else {
+            lexiconLabel.stringValue = ""
+            lexiconLabel.isHidden = true
+        }
     }
 
     /// 译文框为空时显示 placeholder，有文字时隐藏

@@ -1627,5 +1627,23 @@ check(PopupLogic.isCancellation(CancellationError())
       && !PopupLogic.isCancellation(NSError(domain: "x", code: 1)),
       "popup cancellation detection")
 
+
+// p3f 本地词典：音标/词性、缺失隐藏、词形回退只给词性、非单词不查
+let lex = LexiconService(injected: [
+    "brake": .init(ipa: "ˈbreɪk", pos: ["n.", "v."]),
+    "success": .init(ipa: "səkˈsɛs", pos: ["n."]),
+    "the": .init(ipa: "ðə", pos: []),
+])
+check(lex.displayLine(for: "brake") == "/ˈbreɪk/  ·  n. / v.", "lexicon brake ipa pos")
+check(lex.displayLine(for: " Brake. ") == "/ˈbreɪk/  ·  n. / v.", "lexicon normalize case punct")
+check(lex.displayLine(for: "brakes") == "n. / v.", "lexicon inflection pos only no ipa")
+check(lex.displayLine(for: "success") == "/səkˈsɛs/  ·  n.", "lexicon success")
+check(lex.displayLine(for: "the") == "/ðə/", "lexicon ipa only")
+check(lex.displayLine(for: "zzzzqq") == nil, "lexicon missing hidden")
+check(lex.displayLine(for: "brake fluid") == nil, "lexicon phrase hidden")
+check(lex.displayLine(for: "制动器") == nil, "lexicon chinese hidden")
+check(LexiconService.parse("# c\nrun\tˈrʌn\tnv\nthe\tðə\t\n")["run"]?.pos == ["n.", "v."],
+      "lexicon tsv parse")
+
 print(failures == 0 ? "ALL PASS" : "\(failures) FAILURES")
 exit(failures == 0 ? 0 : 1)
