@@ -1351,12 +1351,12 @@ do {
     check(SidebarPage.sidebarWidth(windowWidth: 800)
           == SidebarPage.expandedWidth,
           "ui sidebar fixed 216 narrow")
-    check(SidebarPage.clampedWindowSize(NSSize(width: 600, height: 500))
-          == NSSize(width: SidebarPage.minWindowWidth,
-                    height: SidebarPage.minWindowHeight),
+    let clampedSmall = SidebarPage.clampedWindowSize(NSSize(width: 600, height: 500))
+    check(clampedSmall.width == SidebarPage.minWindowWidth
+          && clampedSmall.height == SidebarPage.minWindowHeight,
           "ui window clamped to min size")
-    check(SidebarPage.clampedWindowSize(NSSize(width: 1400, height: 900))
-          == NSSize(width: 1400, height: 900),
+    let clampedLarge = SidebarPage.clampedWindowSize(NSSize(width: 1400, height: 900))
+    check(clampedLarge.width == 1400 && clampedLarge.height == 900,
           "ui window large size kept")
     check(SidebarPage.sidebarWidth(windowWidth: 1200)
           == SidebarPage.expandedWidth,
