@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import ServiceManagement
 
 /// 快捷键录制按钮：点一下进入录制，再按任意组合键即保存（Esc 取消）
@@ -120,6 +121,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private var speechEngineRow: NSView?
     // p2z TTS 缓存失效入口 + 回退明示状态行
     private let ttsCacheLabel = DesignSystem.mutedTextLabel("")
+    private let backupStatusLabel = DesignSystem.mutedTextLabel("")
     private let speechStatusLabel = DesignSystem.mutedTextLabel("")
     private var deepSeekVoiceRow: NSView?
     private var deepSeekHintLabel: NSTextField?
@@ -624,6 +626,26 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
                        + "执行，级联并同步 .md。关闭任一开关都不等于删除。",
                        deleteDataBtn),
             ]),
+            settingsCard("备份与恢复", [
+                setRow("导出备份",
+                       "记忆库、历史与收藏、设置打包为一个 ZIP（不含 API Key、"
+                       + "TTS 缓存与系统权限）。文件含历史原文，请妥善保管。",
+                       DesignSystem.protoButton(
+                           "导出备份…", small: true, target: self,
+                           action: #selector(exportBackup))),
+                setRow("导入备份",
+                       "先只读校验并预览，再选覆盖恢复 / 合并导入 / 选择性导入。"
+                       + "导入前自动建回滚点，失败自动恢复导入前状态。",
+                       DesignSystem.protoButton(
+                           "导入备份…", small: true, target: self,
+                           action: #selector(importBackup))),
+                setRow("恢复到导入前状态",
+                       "回滚点保留最近 3 个；恢复本身也会先存一份现状，可反悔。",
+                       DesignSystem.protoButton(
+                           "查看回滚点…", small: true, target: self,
+                           action: #selector(showRollbackPoints))),
+                backupStatusLabel,
+            ]),
             settingsCard("快捷键", hotkeyViews),
         ]
 
@@ -770,6 +792,219 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         }
     }
 
+
+    // MARK: 本地备份（阶段 C）
+
+    private func backupService() -> BackupService? {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"]
+            as? String ?? "2.3.0"
+        return DataLayer.shared.makeBackupService(appVersion: version)
+    }
+
+    private func showBackupAlert(_ title: String, _ text: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        alert.runModal()
+    }
+
+    @objc private func exportBackup() {
+        guard DataLayer.shared.isReady, let service = backupService() else {
+            showBackupAlert("数据层未就绪", "记忆库尚未就绪，暂不能导出备份。")
+            return
+        }
+        let confirm = NSAlert()
+        confirm.messageText = "导出备份？"
+        confirm.informativeText = "将包含记忆库、历史与收藏、设置与 Markdown "
+            + "摘要；不含 API Key（恢复后需重新填写）、TTS 缓存与系统权限。"
+            + "备份文件含历史原文，请妥善保管。"
+        confirm.addButton(withTitle: "选择保存位置…")
+        confirm.addButton(withTitle: "取消")
+        guard confirm.runModal() == .alertFirstButtonReturn else { return }
+        let panel = NSSavePanel()
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyyMMdd-HHmmss"
+        panel.nameFieldStringValue =
+            "Wuglow-Backup-\(fmt.string(from: Date())).zip"
+        panel.directoryURL = FileManager.default.urls(
+            for: .documentDirectory, in: .userDomainMask).first
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        backupStatusLabel.stringValue = "正在导出备份…"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                let report = try service.export(to: url.path)
+                UserDefaults.standard.set(
+                    Date(), forKey: "lastBackupExportAt")
+                DispatchQueue.main.async {
+                    self?.backupStatusLabel.stringValue = report.text
+                    self?.showBackupAlert("导出完成", report.text)
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self?.backupStatusLabel.stringValue = "导出失败：\(error)"
+                    self?.showBackupAlert("导出失败", "\(error)")
+                }
+            }
+        }
+    }
+
+    @objc private func importBackup() {
+        guard DataLayer.shared.isReady, let service = backupService() else {
+            showBackupAlert("数据层未就绪", "记忆库尚未就绪，暂不能导入备份。")
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.zip]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        backupStatusLabel.stringValue = "正在校验备份（只读）…"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            do {
+                let preview = try service.validate(zipPath: url.path)
+                DispatchQueue.main.async {
+                    self?.confirmImport(service: service, preview: preview)
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self?.backupStatusLabel.stringValue = "校验拒绝：\(error)"
+                    self?.showBackupAlert(
+                        "备份校验未通过，本机数据未改动", "\(error)")
+                }
+            }
+        }
+    }
+
+    /// 预览 + 三模式：每类别独立选合并（默认）/覆盖/跳过；
+    /// 全合并=模式 B，全覆盖=模式 A，混合=选择性（模式 C）。
+    private func confirmImport(service: BackupService,
+                               preview: BackupPreview) {
+        backupStatusLabel.stringValue = "校验通过，等待确认导入模式。"
+        let alert = NSAlert()
+        alert.messageText = "导入备份预览"
+        alert.informativeText = preview.summaryText()
+            + "\n\n合并导入只追加、不删除本机已有内容（删除不传播）；"
+            + "覆盖恢复回到备份时刻。导入前自动建回滚点。"
+        func strategyPopup(enabled: Bool) -> NSPopUpButton {
+            let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 150, height: 26))
+            popup.addItems(withTitles: ["合并导入", "覆盖恢复", "保持不变"])
+            popup.isEnabled = enabled
+            if !enabled { popup.selectItem(at: 2) }
+            return popup
+        }
+        let dbPopup = strategyPopup(enabled: preview.included[.database] == true)
+        let histPopup = strategyPopup(enabled: preview.included[.history] == true)
+        let setPopup = strategyPopup(enabled: preview.included[.settings] == true)
+        let grid = NSGridView(views: [
+            [NSTextField(labelWithString: "记忆库"), dbPopup],
+            [NSTextField(labelWithString: "历史与收藏"), histPopup],
+            [NSTextField(labelWithString: "设置"), setPopup],
+        ])
+        grid.rowSpacing = 6
+        grid.columnSpacing = 10
+        grid.frame = NSRect(x: 0, y: 0, width: 320, height: 96)
+        alert.accessoryView = grid
+        alert.addButton(withTitle: "开始导入")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else {
+            service.cleanupPreview(preview)
+            backupStatusLabel.stringValue = "已取消导入，本机数据未改动。"
+            return
+        }
+        func strategy(_ popup: NSPopUpButton) -> BackupStrategy {
+            switch popup.indexOfSelectedItem {
+            case 1: return .replace
+            case 2: return .skip
+            default: return .merge
+            }
+        }
+        var plan = BackupPlan(database: strategy(dbPopup),
+                              history: strategy(histPopup),
+                              settings: strategy(setPopup))
+        // clipboardWatch=true 覆盖导入二次确认
+        if plan.settings == .replace,
+           let data = try? Data(contentsOf: URL(fileURLWithPath:
+                preview.stagingDirectory + "/settings/settings.json")),
+           let dict = (try? JSONSerialization.jsonObject(with: data))
+                as? [String: Any],
+           ((dict["clipboardWatch"] as? [String: Any])?["value"] as? Bool)
+                == true {
+            let ask = NSAlert()
+            ask.messageText = "备份中复制翻译为开启状态"
+            ask.informativeText = "导入后复制的文本会自动发送给当前翻译引擎。"
+                + "是否开启？选「不开启」其余数据照常导入，该项落为关。"
+            ask.addButton(withTitle: "开启复制翻译")
+            ask.addButton(withTitle: "不开启")
+            plan.clipboardWatchConfirmed =
+                ask.runModal() == .alertFirstButtonReturn
+        }
+        backupStatusLabel.stringValue = "正在导入（已建回滚点）…"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var message: String
+            var title: String
+            do {
+                let report = try service.performImport(
+                    preview: preview, plan: plan)
+                title = "导入完成"
+                message = report.text
+            } catch {
+                title = "导入未完成"
+                message = "\(error)"
+            }
+            service.cleanupPreview(preview)
+            DataLayer.shared.reloadAfterBackupImport()
+            DispatchQueue.main.async {
+                HistoryStore.shared.reloadFromDisk()
+                self?.loadValues()
+                self?.applyLaunchAtLogin()
+                self?.backupStatusLabel.stringValue = message
+                self?.showBackupAlert(title, message)
+            }
+        }
+    }
+
+    @objc private func showRollbackPoints() {
+        guard let service = backupService() else {
+            showBackupAlert("数据层未就绪", "暂无回滚点。")
+            return
+        }
+        let points = service.listRollbackPoints()
+        guard !points.isEmpty else {
+            showBackupAlert("暂无回滚点", "导入备份前会自动创建回滚点（保留最近 3 个）。")
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "恢复到导入前状态"
+        alert.informativeText = "选择回滚点恢复。恢复前会先把当前状态另存一份，"
+            + "可再次恢复回来。"
+        let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 360, height: 26))
+        popup.addItems(withTitles: points.map {
+            "\($0.createdAt)  \($0.reason)" })
+        alert.accessoryView = popup
+        alert.addButton(withTitle: "恢复所选回滚点")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let point = points[popup.indexOfSelectedItem]
+        backupStatusLabel.stringValue = "正在恢复回滚点…"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var title = "已恢复"
+            var message: String
+            do {
+                message = try service.restoreRollbackPoint(point).text
+            } catch {
+                title = "恢复未完成"
+                message = "\(error)"
+            }
+            DataLayer.shared.reloadAfterBackupImport()
+            DispatchQueue.main.async {
+                HistoryStore.shared.reloadFromDisk()
+                self?.loadValues()
+                self?.applyLaunchAtLogin()
+                self?.backupStatusLabel.stringValue = message
+                self?.showBackupAlert(title, message)
+            }
+        }
+    }
+
     @objc private func toggleMemoryCollect() {
         let on = memoryCollectSwitch.state == .on
         DispatchQueue.global(qos: .utility).async {
@@ -829,6 +1064,14 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         }
         updateFieldVisibility()
         refreshTTSCacheLabel()
+        if let last = UserDefaults.standard.object(
+                forKey: "lastBackupExportAt") as? Date {
+            let fmt = DateFormatter()
+            fmt.dateStyle = .medium
+            fmt.timeStyle = .short
+            backupStatusLabel.stringValue =
+                "上次导出：\(fmt.string(from: last))"
+        }
     }
 
     private func updateFieldVisibility() {

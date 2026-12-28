@@ -1645,5 +1645,244 @@ check(lex.displayLine(for: "制动器") == nil, "lexicon chinese hidden")
 check(LexiconService.parse("# c\nrun\tˈrʌn\tnv\nthe\tðə\t\n")["run"]?.pos == ["n.", "v."],
       "lexicon tsv parse")
 
+
+// p3g 本地备份 V1：导出/校验/三模式/预览回滚（阶段 C）
+do {
+    let fm = FileManager.default
+    func makeLayer(_ name: String) -> (DataLayer, String, String) {
+        let dir = NSTemporaryDirectory() + "wuglow-backup-\(name)-\(UUID().uuidString)"
+        let dataDir = dir + "/TranslationMemory"
+        let hist = dir + "/history.json"
+        try? fm.createDirectory(atPath: dataDir, withIntermediateDirectories: true)
+        let l = DataLayer()
+        try? l.bootstrap(directory: dataDir, legacyHistory: hist)
+        return (l, dataDir, hist)
+    }
+    func histRec(_ src: String, fav: Bool, count: Int, daysAgo: Double)
+        -> HistoryRecord {
+        var r = HistoryRecord(source: src, translation: "译:\(src)",
+                              engine: "googleFree")
+        r.favorite = fav; r.count = count
+        r.date = Date().addingTimeInterval(-daysAgo * 86400)
+        return r
+    }
+    func writeHist(_ path: String, _ recs: [HistoryRecord]) {
+        try? JSONEncoder().encode(recs).write(
+            to: URL(fileURLWithPath: path))
+    }
+    func seedGlossary(_ l: DataLayer, _ term: String, _ tr: String,
+                      note: String = "", updated: Double = 100) {
+        _ = try? l.database?.execute(
+            "INSERT OR REPLACE INTO glossary(id, term, translation, domain, "
+            + "note, priority, is_abbreviation, created_at, updated_at) "
+            + "VALUES(?, ?, ?, '', ?, 0, 0, 1, ?);",
+            [.text("g-\(term)"), .text(term), .text(tr), .text(note),
+             .double(updated)])
+    }
+    func glossTr(_ l: DataLayer, _ term: String) -> String? {
+        guard let rows = try? l.database?.query(
+            "SELECT translation FROM glossary WHERE term = ?;",
+            [.text(term)]) else { return nil }
+        return rows.first?["translation"]?.stringValue
+    }
+    func eventCount(_ l: DataLayer) -> Int {
+        guard let rows = try? l.database?.query(
+            "SELECT COUNT(*) AS c FROM behavior_events;") else { return -1 }
+        return Int(rows.first?["c"]?.intValue ?? -1)
+    }
+
+    // A 机：种子数据 + 设置（含机密残留，导出不得带出）
+    let (layerA, dirA, histA) = makeLayer("a")
+    seedGlossary(layerA, "brake", "制动器")
+    _ = try? layerA.database?.execute(
+        "INSERT INTO behavior_events(id, type, text, occurred_at, recorded_at, "
+        + "request_id) VALUES('ev-a1', 'query_word', 'brake', 1, 1, 'ev-a1');")
+    writeHist(histA, [histRec("brake", fav: true, count: 3, daysAgo: 1),
+                      histRec("success", fav: false, count: 1, daysAgo: 2)])
+    let defaultsA = UserDefaults(suiteName: "wuglow-test-a-\(UUID().uuidString)")!
+    defaultsA.set("openAI", forKey: "engine")
+    defaultsA.set(true, forKey: "clipboardWatch")
+    defaultsA.set("sk-secret-value", forKey: "apiKey")
+    defaultsA.set(true, forKey: "secretConfigured_apiKey")
+    let svcA = BackupService(dataDirectory: dirA, historyPath: histA,
+                             defaults: defaultsA)
+    svcA.liveDatabase = layerA.database
+    svcA.markdownProvider = { [("MEMORY.md", "# m"), ("STYLE.md", "# s"),
+                               ("PROFILE.md", "# p")] }
+    let zipPath = NSTemporaryDirectory() + "wuglow-test-\(UUID().uuidString).zip"
+    let exportReport = try svcA.export(to: zipPath)
+    check(exportReport.text.contains("不含 API Key"), "backup export report no key")
+    let zipData = try Data(contentsOf: URL(fileURLWithPath: zipPath))
+    check(!String(decoding: zipData, as: UTF8.self).contains("sk-secret-value"),
+          "backup zip contains no secret value")
+    let preview = try svcA.validate(zipPath: zipPath)
+    check(preview.historyCount == 2 && preview.favoriteCount == 1
+          && preview.eventCount >= 1 && preview.glossaryCount >= 1
+          && preview.included[.markdown] == true,
+          "backup preview counts")
+    check(preview.summaryText().contains("不含 API Key"),
+          "backup preview summary")
+    svcA.cleanupPreview(preview)
+
+    // 篡改任一载荷 → 哈希拒绝
+    let entries = try ZipArchive.read(path: zipPath)
+    let tampered = entries.map { e -> ZipArchive.Entry in
+        e.path == "history/history.json"
+            ? ZipArchive.Entry(path: e.path, data: Data("[]".utf8)) : e
+    }
+    let tamperPath = zipPath + ".tamper.zip"
+    try ZipArchive.write(entries: tampered, to: tamperPath)
+    check((try? svcA.validate(zipPath: tamperPath)) == nil,
+          "backup tampered payload rejected")
+
+    // settings 含机密键（哈希自洽）→ 整包拒绝
+    let secretSettings: [String: Any] = [
+        "apiKey": ["type": "string", "value": "x"]]
+    let secretData = try JSONSerialization.data(
+        withJSONObject: secretSettings, options: [.sortedKeys])
+    var forged: [String: Data] = ["settings/settings.json": secretData]
+    let forgedManifest: [String: Any] = [
+        "format": "wuglow-backup", "backup_format_version": 1,
+        "backup_id": UUID().uuidString, "created_at": "2026-12-29T00:00:00Z",
+        "app": ["version": "2.3.0"], "schema_version": Schema.currentVersion,
+        "encryption": ["type": "none"],
+        "contents": ["settings": ["included": true, "key_count": 1],
+                     "database": ["included": false],
+                     "history": ["included": false],
+                     "markdown": ["included": false]],
+        "excluded": ["api_keys", "tts_cache", "system_permissions"],
+        "files": [["path": "settings/settings.json",
+                   "size": secretData.count,
+                   "sha256": ZipArchive.sha256(secretData)]],
+    ]
+    let forgedManifestData = try JSONSerialization.data(
+        withJSONObject: forgedManifest, options: [.sortedKeys])
+    forged["manifest.json"] = forgedManifestData
+    let forgedSums = forged.keys.sorted()
+        .map { "\(ZipArchive.sha256(forged[$0]!))  \($0)" }
+        .joined(separator: "\n") + "\n"
+    let forgedPath = zipPath + ".forged.zip"
+    try ZipArchive.write(entries: [
+        ZipArchive.Entry(path: "manifest.json", data: forgedManifestData),
+        ZipArchive.Entry(path: "SHA256SUMS", data: Data(forgedSums.utf8)),
+        ZipArchive.Entry(path: "settings/settings.json", data: secretData),
+    ], to: forgedPath)
+    check((try? svcA.validate(zipPath: forgedPath)) == nil,
+          "backup secret key in settings rejected")
+
+    // B 机合并导入两次：幂等，事件不翻倍；clipboardWatch 不自动补入
+    let (layerB, dirB, histB) = makeLayer("b")
+    seedGlossary(layerB, "wheel", "车轮")
+    writeHist(histB, [histRec("brake", fav: false, count: 1, daysAgo: 5),
+                      histRec("wheel", fav: false, count: 2, daysAgo: 1)])
+    let defaultsB = UserDefaults(suiteName: "wuglow-test-b-\(UUID().uuidString)")!
+    let svcB = BackupService(dataDirectory: dirB, historyPath: histB,
+                             defaults: defaultsB)
+    svcB.liveDatabase = layerB.database
+    for round in 1...2 {
+        let p = try svcB.validate(zipPath: zipPath)
+        _ = try svcB.performImport(preview: p, plan: .mergeAll)
+        svcB.cleanupPreview(p)
+        layerB.reloadAfterBackupImport()
+        svcB.liveDatabase = layerB.database
+        if round == 1 {
+            check(glossTr(layerB, "brake") == "制动器"
+                  && glossTr(layerB, "wheel") == "车轮",
+                  "backup merge glossary union")
+            let hist = try svcB.decodeHistory(
+                Data(contentsOf: URL(fileURLWithPath: histB)))
+            let brake = hist.first { $0.source == "brake" }
+            check(hist.count == 3 && brake?.favorite == true
+                  && brake?.count == 3,
+                  "backup merge history favorite-or count-max")
+            check(defaultsB.string(forKey: "engine") == "openAI",
+                  "backup merge settings fills missing")
+            check(defaultsB.object(forKey: "clipboardWatch") == nil,
+                  "backup merge clipboardWatch not auto-enabled")
+        }
+    }
+    let eventsAfterMerge = eventCount(layerB)
+    check(eventsAfterMerge >= 1, "backup merge events present")
+    let p3 = try svcB.validate(zipPath: zipPath)
+    _ = try svcB.performImport(preview: p3, plan: .mergeAll)
+    svcB.cleanupPreview(p3)
+    layerB.reloadAfterBackupImport()
+    svcB.liveDatabase = layerB.database
+    check(eventCount(layerB) == eventsAfterMerge,
+          "backup merge idempotent second import zero new events")
+    check(svcB.listRollbackPoints().count == 3,
+          "backup rollback points capped at 3")
+
+    // 选择性：只覆盖设置，库与历史保持不变
+    defaultsB.set("deepL", forKey: "engine")
+    let glossBefore = glossTr(layerB, "wheel")
+    let pSel = try svcB.validate(zipPath: zipPath)
+    _ = try svcB.performImport(
+        preview: pSel,
+        plan: BackupPlan(database: .skip, history: .skip,
+                         settings: .replace, clipboardWatchConfirmed: false))
+    svcB.cleanupPreview(pSel)
+    layerB.reloadAfterBackupImport()
+    svcB.liveDatabase = layerB.database
+    check(defaultsB.string(forKey: "engine") == "openAI"
+          && defaultsB.bool(forKey: "clipboardWatch") == false
+          && glossTr(layerB, "wheel") == glossBefore,
+          "backup selective settings replace, clipboard unconfirmed off")
+
+    // 覆盖恢复 + 手动回滚到导入前
+    let pRep = try svcB.validate(zipPath: zipPath)
+    let repReport = try svcB.performImport(
+        preview: pRep,
+        plan: BackupPlan(database: .replace, history: .replace,
+                         settings: .replace, clipboardWatchConfirmed: true))
+    svcB.cleanupPreview(pRep)
+    layerB.reloadAfterBackupImport()
+    svcB.liveDatabase = layerB.database
+    check(glossTr(layerB, "wheel") == nil
+          && glossTr(layerB, "brake") == "制动器"
+          && defaultsB.bool(forKey: "clipboardWatch") == true,
+          "backup replace restores backup state")
+    check(repReport.needsKeys.contains("AI API Key"),
+          "backup report lists keys to refill")
+    let latest = svcB.listRollbackPoints().first
+    check(latest != nil, "backup rollback point exists")
+    if let latest {
+        _ = try svcB.restoreRollbackPoint(latest)
+        layerB.reloadAfterBackupImport()
+        svcB.liveDatabase = layerB.database
+        check(glossTr(layerB, "wheel") == "车轮",
+              "backup manual rollback restores pre-import state")
+    }
+
+    // 历史合并超上限：收藏全保留、截断计数
+    var many: [HistoryRecord] = (0..<400).map {
+        histRec("w\($0)", fav: $0 < 10, count: 1, daysAgo: Double($0))
+    }
+    let extra: [HistoryRecord] = (400..<600).map {
+        histRec("w\($0)", fav: false, count: 1, daysAgo: Double($0))
+    }
+    many += []
+    let (mergedHist, truncated) = BackupService.mergeHistory(
+        local: many, backup: extra)
+    check(mergedHist.count == HistoryStore.maxRecords
+          && mergedHist.filter(\.favorite).count == 10 && truncated == 100,
+          "backup history merge cap keeps favorites")
+
+    // settings 允许清单：机密不在清单、枚举非法跳过
+    check(!BackupSettings.allowedNames.contains("apiKey")
+          && BackupSettings.allowlist.count == 37,
+          "backup settings allowlist fail-closed")
+    let (validated, _) = try BackupSettings.validate([
+        "engine": ["type": "string", "value": "bogus"],
+        "autoDetect": ["type": "bool", "value": true],
+        "unknownKey": ["type": "bool", "value": true],
+    ])
+    check(validated["engine"] == nil && validated["autoDetect"] != nil
+          && validated["unknownKey"] == nil,
+          "backup settings validate enum and unknown keys")
+} catch {
+    check(false, "backup suite threw: \(error)")
+}
+
 print(failures == 0 ? "ALL PASS" : "\(failures) FAILURES")
 exit(failures == 0 ? 0 : 1)

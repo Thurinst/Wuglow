@@ -43,6 +43,7 @@ swiftc -O \
   TranslateApp/Data/UILogic.swift \
   TranslateApp/Data/KeychainStore.swift \
   TranslateApp/Data/LexiconService.swift \
+  TranslateApp/Data/LocalBackup.swift \
   -lsqlite3 \
   -framework AppKit -framework AVFoundation -framework Vision -framework ServiceManagement -framework ScreenCaptureKit -framework CoreVideo -framework Security
 

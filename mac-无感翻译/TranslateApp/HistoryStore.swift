@@ -72,6 +72,13 @@ final class HistoryStore {
         load()
     }
 
+    /// 备份导入/回滚替换 history.json 后重读并通知 UI 刷新
+    func reloadFromDisk() {
+        records = []
+        load()
+        postChange()
+    }
+
     private func load() {
         guard let data = try? Data(contentsOf: fileURL),
               let decoded = try? JSONDecoder().decode([HistoryRecord].self, from: data) else { return }
@@ -103,7 +110,12 @@ final class HistoryStore {
         rec.favorite = old?.favorite ?? false
         records.insert(rec, at: 0)
         if records.count > HistoryStore.maxRecords {
-            records = Array(records.prefix(HistoryStore.maxRecords))
+            // 收藏全保留，非收藏按新到旧保留至上限（备份合并同口径）
+            let favorites = records.filter(\.favorite)
+            let rest = records.filter { !$0.favorite }
+            let keep = max(0, HistoryStore.maxRecords - favorites.count)
+            records = (favorites + Array(rest.prefix(keep)))
+                .sorted { $0.date > $1.date }
         }
         save()
         postChange()

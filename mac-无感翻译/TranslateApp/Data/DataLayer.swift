@@ -122,6 +122,37 @@ final class DataLayer {
             .sorted().last.map { directory + "/" + $0 }
     }
 
+    /// 本地备份服务（阶段 C）：活库快照 + markdown 现场重生成。
+    func makeBackupService(appVersion: String) -> BackupService? {
+        guard let directory = dataDirectory else { return nil }
+        let service = BackupService(
+            dataDirectory: directory,
+            historyPath: Self.legacyHistoryPath(),
+            appVersion: appVersion)
+        service.liveDatabase = database
+        service.markdownProvider = { [weak self] in
+            self?.memoryMarkdown?.render().named
+                .map { (name: $0.name, content: $0.content) } ?? []
+        }
+        return service
+    }
+
+    /// 备份导入/回滚后重开数据层：重新 bootstrap（迁移/完整性/重算），
+    /// 并重生成 markdown。调用方在后台队列执行，完成后回主线程刷新 UI。
+    func reloadAfterBackupImport() {
+        guard let directory = dataDirectory else { return }
+        isReady = false
+        do {
+            try bootstrap(directory: directory,
+                          legacyHistory: Self.legacyHistoryPath())
+            try? memoryService?.recomputeAllTerms()
+            _ = exportMemoryMarkdown()
+        } catch {
+            lastError = "\(error)"
+            isReady = false
+        }
+    }
+
     /// 生成 .md 记忆层（MEMORY.md/STYLE.md/PROFILE.md）到数据目录，返回路径。
     /// 调用方须在后台队列执行；未就绪返回 nil。
     func exportMemoryMarkdown() -> [String]? {
