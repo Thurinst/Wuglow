@@ -39,6 +39,10 @@
 		C1A2B3C4D5E6F708192A3B50 /* MemoryMarkdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A2B3C4D5E6F708192A3B51 /* MemoryMarkdown.swift */; };
 		C1A2B3C4D5E6F708192A3B52 /* MemoryInjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A2B3C4D5E6F708192A3B53 /* MemoryInjection.swift */; };
 		C1A2B3C4D5E6F708192A3B64 /* UILogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A2B3C4D5E6F708192A3B65 /* UILogic.swift */; };
+		C1A2B3C4D5E6F708192A3B66 /* LexiconService.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A2B3C4D5E6F708192A3B67 /* LexiconService.swift */; };
+		C1A2B3C4D5E6F708192A3B68 /* lexicon.tsv in Resources */ = {isa = PBXBuildFile; fileRef = C1A2B3C4D5E6F708192A3B69 /* lexicon.tsv */; };
+		C1A2B3C4D5E6F708192A3B6A /* CMUdict-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = C1A2B3C4D5E6F708192A3B6B /* CMUdict-LICENSE.txt */; };
+		C1A2B3C4D5E6F708192A3B6C /* WordNet-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = C1A2B3C4D5E6F708192A3B6D /* WordNet-LICENSE.txt */; };
 		C1A2B3C4D5E6F708192A3B62 /* SoulIdentityViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A2B3C4D5E6F708192A3B63 /* SoulIdentityViews.swift */; };
 		C1A2B3C4D5E6F708192A3B60 /* DeleteGuardUI.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A2B3C4D5E6F708192A3B61 /* DeleteGuardUI.swift */; };
 		6693EE4F3BB4C257167353E1 /* libsqlite3.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = 1B1A36603CC05F43FEF0022F /* libsqlite3.tbd */; };
@@ -90,6 +94,10 @@
 		C1A2B3C4D5E6F708192A3B51 /* MemoryMarkdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryMarkdown.swift; sourceTree = "<group>"; };
 		C1A2B3C4D5E6F708192A3B53 /* MemoryInjection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryInjection.swift; sourceTree = "<group>"; };
 		C1A2B3C4D5E6F708192A3B65 /* UILogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UILogic.swift; sourceTree = "<group>"; };
+		C1A2B3C4D5E6F708192A3B67 /* LexiconService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LexiconService.swift; sourceTree = "<group>"; };
+		C1A2B3C4D5E6F708192A3B69 /* lexicon.tsv */ = {isa = PBXFileReference; lastKnownFileType = text; path = Resources/lexicon.tsv; sourceTree = "<group>"; };
+		C1A2B3C4D5E6F708192A3B6B /* CMUdict-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = Resources/CMUdict-LICENSE.txt; sourceTree = "<group>"; };
+		C1A2B3C4D5E6F708192A3B6D /* WordNet-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = Resources/WordNet-LICENSE.txt; sourceTree = "<group>"; };
 		C1A2B3C4D5E6F708192A3B63 /* SoulIdentityViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoulIdentityViews.swift; sourceTree = "<group>"; };
 		C1A2B3C4D5E6F708192A3B61 /* DeleteGuardUI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeleteGuardUI.swift; sourceTree = "<group>"; };
 		1B1A36603CC05F43FEF0022F /* libsqlite3.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libsqlite3.tbd; path = usr/lib/libsqlite3.tbd; sourceTree = SDKROOT; };
@@ -153,6 +161,9 @@
 			B4B0602F603AE9DAA91F9D16 /* SpeechService.swift */,
 			F31EFF36EA07AC7FE8B974C2 /* DesignSystem.swift */,
 			5CF70AA5B2654B314DE98AE9 /* Data */,
+			C1A2B3C4D5E6F708192A3B69 /* lexicon.tsv */,
+			C1A2B3C4D5E6F708192A3B6B /* CMUdict-LICENSE.txt */,
+			C1A2B3C4D5E6F708192A3B6D /* WordNet-LICENSE.txt */,
 			);
 			path = TranslateApp;
 			sourceTree = "<group>";
@@ -200,6 +211,7 @@
 				C1A2B3C4D5E6F708192A3B51 /* MemoryMarkdown.swift */,
 				C1A2B3C4D5E6F708192A3B53 /* MemoryInjection.swift */,
 				C1A2B3C4D5E6F708192A3B65 /* UILogic.swift */,
+				C1A2B3C4D5E6F708192A3B67 /* LexiconService.swift */,
 			);
 			path = Data;
 			sourceTree = "<group>";
@@ -264,6 +276,9 @@
 			buildActionMask = 2147483647;
 			files = (
 				DA1755D1DDA9F3CEEF4A5706 /* Assets.xcassets in Resources */,
+				C1A2B3C4D5E6F708192A3B68 /* lexicon.tsv in Resources */,
+				C1A2B3C4D5E6F708192A3B6A /* CMUdict-LICENSE.txt in Resources */,
+				C1A2B3C4D5E6F708192A3B6C /* WordNet-LICENSE.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -337,6 +352,7 @@
 				C1A2B3C4D5E6F708192A3B50 /* MemoryMarkdown.swift in Sources */,
 				C1A2B3C4D5E6F708192A3B52 /* MemoryInjection.swift in Sources */,
 				C1A2B3C4D5E6F708192A3B64 /* UILogic.swift in Sources */,
+				C1A2B3C4D5E6F708192A3B66 /* LexiconService.swift in Sources */,
 				C1A2B3C4D5E6F708192A3B62 /* SoulIdentityViews.swift in Sources */,
 				C1A2B3C4D5E6F708192A3B60 /* DeleteGuardUI.swift in Sources */,
 			);
