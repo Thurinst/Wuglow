@@ -1126,21 +1126,19 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         // 嵌入的旧窗口根视图原约束随换父视图失效，在此统一钉边+内距
         page.translatesAutoresizingMaskIntoConstraints = false
         pageContainer.addSubview(page)
-        // 页宽用 999 优先级：内容最小宽过大时先破页宽、绝不挤破导航
-        // leading/width（p2l 多页左导航被裁根因）。页内滚动区自行压缩。
-        let w = page.widthAnchor.constraint(
-            equalTo: pageContainer.widthAnchor, constant: -2 * inset)
-        w.priority = NSLayoutConstraint.Priority(999)
+        // p3e：四边 required 钉死（与灵魂/身份 pin() 一致）。
+        // 原 trailing <= + 页宽 999 是记忆页内容挤左、右侧留白根因：
+        // 页内 required 约束冲突时求解器先破 999，页面停在窄宽。
+        // 导航抗压缩 required + 窗口 minSize 已防导航被挤，不再靠破页宽。
         NSLayoutConstraint.activate([
             page.topAnchor.constraint(
                 equalTo: pageContainer.topAnchor, constant: inset),
             page.leadingAnchor.constraint(
                 equalTo: pageContainer.leadingAnchor, constant: inset),
             page.trailingAnchor.constraint(
-                lessThanOrEqualTo: pageContainer.trailingAnchor, constant: -inset),
+                equalTo: pageContainer.trailingAnchor, constant: -inset),
             page.bottomAnchor.constraint(
                 equalTo: pageContainer.bottomAnchor, constant: -inset),
-            w,
         ])
         page.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     }
