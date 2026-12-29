@@ -59,3 +59,5 @@ exit "$status"
 # retrigger2
 
 # p3g retrigger after runner cancellation
+
+# p3h retrigger after CI compile-list fix (9792bcd)
