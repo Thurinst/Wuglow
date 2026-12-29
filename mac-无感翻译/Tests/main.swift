@@ -1577,7 +1577,7 @@ check(SpeechRouting.shouldUseSystemVoice(text: "brake fluid", lang: "en"),
       "english 2-word phrase routes to system voice")
 check(SpeechRouting.shouldUseSystemVoice(text: "brake fluid level", lang: "en"),
       "english 3-word phrase routes to system voice")
-check(!SpeechRouting.shouldUseSystemVoice(text: "check the brake fluid level", lang: "en"),
+check(SpeechRouting.shouldUseSystemVoice(text: "check the brake fluid level", lang: "en"),
       "english long sentence follows engine setting")
 check(SpeechRouting.actualEngineMessage(engine: "system", accent: .american, fallback: nil)
         .contains("系统语音")
@@ -2109,5 +2109,9 @@ do {
     defaults.removePersistentDomain(forName: suite)
 }
 
+check(ReviewEligibility.isEligible(lemma: "brake", kind: "word"), "p3i review english word")
+check(ReviewEligibility.isEligible(lemma: "brake fluid", kind: "phrase"), "p3i review english phrase")
+check(!ReviewEligibility.isEligible(lemma: "将一个测试 app 加入敏感排除名单", kind: "sentence"), "p3i review rejects chinese paragraph")
+check(!ReviewEligibility.isEligible(lemma: "成功", kind: "word"), "p3i review rejects chinese word")
 print(failures == 0 ? "ALL PASS" : "\(failures) FAILURES")
 exit(failures == 0 ? 0 : 1)

@@ -105,6 +105,8 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     // MARK: 快捷键
     private var hotkeyButtons: [HotkeyRecordButton] = []
     // 本地记忆三开关：采集/检索真实生效；AI 辅助规划中，禁用不伪装
+    private let showReviewSwitch = DesignSystem.ProtoSwitch()
+    private var settingsCards: [(String, NSView)] = []
     private let memoryCollectSwitch = DesignSystem.ProtoSwitch()
     private let memoryRetrievalSwitch = DesignSystem.ProtoSwitch()
     private let aiAssistSwitch = DesignSystem.ProtoSwitch()
@@ -343,6 +345,8 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         for f in [cloudServerField, cloudEmailField, cloudPasswordField] {
             DesignSystem.flexibleWidth(f, preferred: 340)
         }
+        showReviewSwitch.target = self
+        showReviewSwitch.action = #selector(toggleShowReview)
         memoryCollectSwitch.target = self
         memoryCollectSwitch.action = #selector(toggleMemoryCollect)
         memoryRetrievalSwitch.target = self
@@ -494,7 +498,6 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             // 开机启动不要沉底）
             settingsCard("通用", [
                 setRow("开机自启", "", launchCheck),
-                setRow("启动时自动检查更新", "", autoUpdateCheck),
                 setRow("在状态栏显示名称",
                        "图标旁显示「无感翻译」；状态栏菜单里也可勾选，两处同步",
                        statusBarNameCheck),
@@ -567,10 +570,9 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
                 setRow("英文发音",
                        "默认美式（en-US），可改英式（en-GB）。路由规则："
                        + "英文单词与 2~3 词短语始终按此口音用系统语音"
-                       + "（发音确定）；长句及中文按上方引擎设置，选 "
-                       + "DeepSeek 时用 DeepSeek（无 locale 参数、不受口音"
-                       + "影响），失败/无 Key/超长改系统语音并明示，"
-                       + "不静默切换。弹窗与记忆页显示每次实际引擎。",
+                       + "（发音确定）；英文长句也走本地口音音色——"
+                       + "DeepSeek 官方 TTS 无口音参数，在线做不出美/英区别，"
+                       + "故 DeepSeek 只读中文。弹窗显示实际引擎与口音。",
                        controlGroup([englishAccentPopup])),
                 setRow("系统音色（中文 / 英文）",
                        "中英文分开选，可试听；英文只列所选口音音色。"
@@ -598,6 +600,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
                     + "已有记忆保留。"),
             ]),
             settingsCard("记忆三开关（彼此独立）", [
+                setRow("显示今日复习", "默认关。关：记忆页不展示复习区（记录照常）；开：显示英文词/短语复习。", showReviewSwitch),
                 setRow("记忆采集",
                        "决定翻译/朗读/纠错行为是否写入本地记忆。关闭：不再记录"
                        + "新行为，已有记忆保留，翻译照常发送与返回"
@@ -743,6 +746,15 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             settingsCard("快捷键", hotkeyViews),
         ]
 
+        // p3i 设置信息架构：顶部分类筛选，一次只看一类，不再一页拉到底
+        let cardCategories = ["通用","划词","划词","翻译","朗读","记忆","记忆","记忆","记忆","数据","账户","快捷键"]
+        settingsCards = Array(zip(cardCategories, cards))
+        let categorySeg = DesignSystem.ProtoSegmentedControl(
+            labels: ["通用","划词","翻译","朗读","记忆","数据","账户","快捷键"])
+        categorySeg.target = self
+        categorySeg.action = #selector(settingsCategoryChanged(_:))
+        categorySeg.selectedSegment = 0
+        applySettingsCategory(0)
         let saveBtn = DesignSystem.protoButton(
             "保存 Key 与服务设置", primary: true, target: self,
             action: #selector(saveAll))
@@ -760,7 +772,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             + "开关与快捷键改完立即生效；Key、接口地址、模型需点右下按钮保存。")
 
         // 整页内滚：内距 30，卡片满宽伸缩，长说明换行不贴边
-        let stack = NSStackView(views: [pageTitle, pageDesc] + cards
+        let stack = NSStackView(views: [pageTitle, pageDesc, categorySeg] + cards
                                 + [buttonRow])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -1295,6 +1307,9 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         }
     }
 
+    @objc private func toggleShowReview() {
+        TranslateSettings.shared.showReview = showReviewSwitch.state == .on
+    }
     @objc private func toggleMemoryCollect() {
         let on = memoryCollectSwitch.state == .on
         DispatchQueue.global(qos: .utility).async {
@@ -1309,6 +1324,14 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         }
     }
 
+    @objc private func settingsCategoryChanged(_ sender: DesignSystem.ProtoSegmentedControl) {
+        applySettingsCategory(sender.selectedSegment)
+    }
+    private func applySettingsCategory(_ idx: Int) {
+        let cats = ["通用","划词","翻译","朗读","记忆","数据","账户","快捷键"]
+        let cat = cats[min(max(idx,0),cats.count-1)]
+        for (c, view) in settingsCards { view.isHidden = c != cat }
+    }
     // MARK: 读写
 
     private func loadValues() {
@@ -1349,6 +1372,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         aiCheck.state = s.isEngineEnabled(.openAI) ? .on : .off
         for b in hotkeyButtons { b.updateTitle() }
         if let settings = DataLayer.shared.memoryService?.settings {
+            showReviewSwitch.state = TranslateSettings.shared.showReview ? .on : .off
             memoryCollectSwitch.state = settings.collectEnabled ? .on : .off
             memoryRetrievalSwitch.state = settings.retrievalEnabled ? .on : .off
         }

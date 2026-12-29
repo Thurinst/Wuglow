@@ -30,6 +30,8 @@ final class AppUpdater: NSObject {
     // MARK: 状态
 
     private var checking = false
+    /// p3i 有新版只亮角标不弹窗（启动静默检查）
+    private(set) var updateAvailable = false { didSet { NotificationCenter.default.post(name: Notification.Name("wuglow.updateAvailable"), object: updateAvailable) } }
     private var downloadSession: URLSession?
     private var downloadTask: URLSessionDownloadTask?
     private var pendingVersion = ""
@@ -219,7 +221,8 @@ final class AppUpdater: NSObject {
             }
             self.finishChecking()
             DispatchQueue.main.async {
-                self.showUpdateConfirm(newVersion: newVersion, tagName: tag, changelog: nil, downloadURL: downloadURL)
+                self.updateAvailable = true
+                if !silent { self.showUpdateConfirm(newVersion: newVersion, tagName: tag, changelog: nil, downloadURL: downloadURL) }
             }
         }.resume()
     }
@@ -264,9 +267,12 @@ final class AppUpdater: NSObject {
             }
             let current = self.currentVersion()
             if Self.compareVersion(newVersion, current) != .orderedDescending {
+                self.updateAvailable = false
                 if !silent { self.showAlert(title: "已是最新版本", message: "当前版本 \(current) 已是最新，无需更新。") }
                 return
             }
+            self.updateAvailable = true
+            if silent { return } // p3i 静默只亮关于小点/new，不弹框
             self.showUpdateConfirm(newVersion: newVersion, tagName: release.tagName, changelog: release.body, downloadURL: asset.browserDownloadURL)
         }
     }

@@ -211,6 +211,11 @@ final class TranslateSettings: @unchecked Sendable {
     }
     /// 英文发音口音（p2x）：美式 en-US 默认 / 英式 en-GB；
     /// 只对系统语音生效，DeepSeek 无 locale 参数（设置页明示）。
+    /// p3i 今日复习展示总开关，默认关（记录照常，只控制记忆页展示）
+    var showReview: Bool {
+        get { d.bool(forKey: "showReview") }
+        set { d.set(newValue, forKey: "showReview") }
+    }
     var englishAccent: EnglishAccent {
         get { EnglishAccent.normalized(d.string(forKey: "englishAccent")) }
         set { d.set(newValue.rawValue, forKey: "englishAccent") }

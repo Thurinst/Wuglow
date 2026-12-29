@@ -126,7 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // 启动时自动检查更新：后台静默查一次，已是最新不打扰，有新版才弹确认框
         // （可在设置 → 通用里关；手动点「检查更新…」不受此开关影响）
-        if TranslateSettings.shared.autoCheckForUpdates {
+        if true { // p3i 默认静默检查，只亮角标
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
                 AppUpdater.shared.checkForUpdates(silent: true)
             }

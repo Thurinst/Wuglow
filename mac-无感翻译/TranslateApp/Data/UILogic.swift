@@ -206,6 +206,18 @@ enum EnglishAccent: String, CaseIterable {
     }
 }
 
+enum ReviewEligibility {
+    /// p3i 复习只收英文词/短语（≤4词、≤40字、含字母、无长中文段落）
+    static func isEligible(lemma: String, kind: String) -> Bool {
+        let t = lemma.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, t.count <= 40 else { return false }
+        let cjk = t.unicodeScalars.filter { (0x4E00...0x9FFF).contains($0.value) }.count
+        guard cjk == 0 else { return false }
+        let words = t.split(whereSeparator: { $0.isWhitespace })
+        guard words.count <= 4, t.contains(where: { $0.isLetter && $0.isASCII }) else { return false }
+        return kind == "word" || kind == "phrase" || words.count <= 4
+    }
+}
 enum SpeechRouting {
     /// 单个英文单词（字母/连字符/撇号，无空格）：发音须确定，
     /// 强制系统语音按所选口音读，不走生成式 DeepSeek 漂移合成。
@@ -226,15 +238,16 @@ enum SpeechRouting {
         return words.count
     }
     static func shouldUseSystemVoice(text: String, lang: String) -> Bool {
-        guard lang == "en", let n = englishWordCount(text) else { return false }
-        return n <= 3
+        // p3i DeepSeek TTS 官方无口音/locale 参数，美/英区别只能本地音色；
+        // 英文全部走本地所选口音，DeepSeek 只读中文（设置明示，不假装在线口音）
+        return lang == "en"
     }
     /// 实际引擎明示文案：设置与实际不得静默不一致。
     static func actualEngineMessage(engine: String, accent: EnglishAccent,
                                     fallback: SpeechFallbackReason?) -> String {
         if let fallback { return fallback.userMessage }
         return engine == "deepseek"
-            ? "本次朗读：DeepSeek 语音"
+            ? "本次朗读：DeepSeek 语音（在线，无口音控制）"
             : "本次朗读：系统语音（\(accent.displayName)）"
     }
 }

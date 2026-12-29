@@ -39,6 +39,10 @@ final class StatisticsWindowController: NSWindowController,
     private var metricNumbers: [StatisticsDrilldown: NSTextField] = [:]
     private var metricCards: [StatisticsDrilldown: DesignSystem.DynamicColorView] = [:]
     private var drilldownRows: [DrilldownRow] = []
+    private var drillExpanded = true
+    private var drillCardView: NSView?
+    private var metricViewLabels: [StatisticsDrilldown: NSTextField] = [:]
+    private var metricViewTexts: [StatisticsDrilldown: String] = [:]
     private var drillTableHeight: NSLayoutConstraint?
     private var selectedDrilldown: StatisticsDrilldown = .translations
     private var changeObserver: NSObjectProtocol?
@@ -87,6 +91,8 @@ final class StatisticsWindowController: NSWindowController,
                                         spacing: 4)
         let card = DesignSystem.card(stack) as! DesignSystem.DynamicColorView
         metricCards[kind] = card
+        metricViewLabels[kind] = viewL
+        metricViewTexts[kind] = viewText
         // p2x 整卡按下亮住、松开恢复（与 ProtoButton 同口径）
         let overlay = DesignSystem.PressableCardButton(
             title: "", target: self, action: #selector(metricTapped(_:)))
@@ -171,7 +177,7 @@ final class StatisticsWindowController: NSWindowController,
         drilldownTable.intercellSpacing = NSSize(width: 0, height: 0)
         drilldownTable.headerView = nil
         drilldownTable.rowHeight = 28
-        let tableScroll = NSScrollView()
+        let tableScroll = DesignSystem.PassthroughScrollView()
         tableScroll.documentView = drilldownTable
         DesignSystem.configureScrollView(tableScroll, bottomInset: 0)
         tableScroll.drawsBackground = false
@@ -236,6 +242,7 @@ final class StatisticsWindowController: NSWindowController,
         let drillCard = DesignSystem.card(DesignSystem.vStack(
             [drilldownTitleLabel, headerRow, tableScroll, emptyLabel,
              drilldownNoteLabel], spacing: 10))
+        drillCardView = drillCard
         let stack = NSStackView(views: [
             title, desc, segRow, cardRow, drillCard, distributionStack,
             heardStack, footnoteLabel,
@@ -246,7 +253,7 @@ final class StatisticsWindowController: NSWindowController,
         stack.translatesAutoresizingMaskIntoConstraints = false
 
         // 整页内滚：放大/缩小时卡片等分伸缩，长文换行，不贴边不拉伸
-        let scroll = NSScrollView()
+        let scroll = DesignSystem.PassthroughScrollView()
         DesignSystem.configureScrollView(scroll, bottomInset: 24)
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
@@ -288,8 +295,21 @@ final class StatisticsWindowController: NSWindowController,
     @objc private func metricTapped(_ sender: NSButton) {
         guard let raw = sender.identifier?.rawValue,
               let kind = StatisticsDrilldown(rawValue: raw) else { return }
-        selectedDrilldown = kind
-        reload(quiet: true)
+        // p3i 再点同一卡收起，箭头 ›/⌄ 随展开态
+        if kind == selectedDrilldown && drillExpanded {
+            drillExpanded = false
+        } else {
+            selectedDrilldown = kind; drillExpanded = true
+        }
+        drillCardView?.isHidden = !drillExpanded
+        updateMetricArrows()
+        if drillExpanded { reload(quiet: true) }
+    }
+    private func updateMetricArrows() {
+        for (k, label) in metricViewLabels {
+            let base = (metricViewTexts[k] ?? "").replacingOccurrences(of: " ›", with: "")
+            label.stringValue = base + ((k == selectedDrilldown && drillExpanded) ? " ⌄" : " ›")
+        }
     }
 
     deinit {
@@ -435,6 +455,8 @@ final class StatisticsWindowController: NSWindowController,
             equalTo: heardStack.widthAnchor).isActive = true
 
         drilldownTitleLabel.stringValue = "\(kind.title)（\(range.displayName)）"
+        drillCardView?.isHidden = !drillExpanded
+        updateMetricArrows()
         drilldownNoteLabel.stringValue = kind.sourceNote
         drilldownRows = rows
         drilldownTable.reloadData()

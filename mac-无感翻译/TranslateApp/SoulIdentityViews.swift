@@ -707,7 +707,7 @@ final class FeaturePageView: NSView {
         let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"]
             as? String ?? "未知"
         let ver = DesignSystem.mutedTextLabel(
-            "版本 \(v)（开发版 · 开发包 2.3.0-p3f）· Personal AI Translation Assistant",
+            "版本 \(v)（开发版 · 开发包 2.3.0-p3i）· Personal AI Translation Assistant",
             size: 13.5)
         ver.alignment = .center
         let desc = DesignSystem.mutedTextLabel(
@@ -715,7 +715,7 @@ final class FeaturePageView: NSView {
             + "可查看、可修改、可撤销的个人记忆。")
         desc.alignment = .center
         let update = DesignSystem.protoButton(
-            "检查更新", primary: true, target: self,
+            AppUpdater.shared.updateAvailable ? "检查更新 new" : "检查更新", primary: true, target: self,
             action: #selector(checkUpdates))
         let github = DesignSystem.protoButton(
             "GitHub", target: self, action: #selector(openGitHub))

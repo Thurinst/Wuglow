@@ -305,15 +305,15 @@ enum DesignSystem {
                                     xRadius: smallBtn ? smallRadius : controlRadius,
                                     yRadius: smallBtn ? smallRadius : controlRadius)
             let alpha: CGFloat = isEnabled ? 1 : 0.45
-            let base = primary ? accent : card2Background
-            (pressed ? base.blended(withFraction: 0.25, of: accent) ?? base
-                     : base).withAlphaComponent(alpha).setFill()
+            // p3i 机主：按钮未按不常亮（主按钮也不蓝底），仅按下 accent 亮住
+            let base = pressed ? accent : card2Background
+            base.withAlphaComponent(alpha).setFill()
             path.fill()
-            if !primary {
+            if true {
                 protoBorder.withAlphaComponent(alpha).setStroke()
                 path.lineWidth = hairlineWidth; path.stroke()
             }
-            let color = (primary ? NSColor.white
+            let color = (pressed ? NSColor.white
                          : danger ? protoRed : protoText).withAlphaComponent(alpha)
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: font ?? .systemFont(ofSize: 13, weight: .semibold),
@@ -978,7 +978,21 @@ enum DesignSystem {
     /// 动态边框/底色滚动区（输入/译文框、卡内详情/表格内框），
     /// 同理随外观刷新；p2x 起底色/描边走主题动态色，不用系统
     /// textBackground/separator（黄框色差来源），内框统一圆角裁切。
-    final class DynamicScrollView: NSScrollView {
+    /// p3i 内嵌滚动不截获整页：内容未超高或已到边缘时把滚轮转交外层页面滚动
+    class PassthroughScrollView: NSScrollView {
+        override func scrollWheel(with event: NSEvent) {
+            let docH = documentView?.frame.height ?? 0
+            let viewH = contentView.bounds.height
+            let y = contentView.bounds.origin.y
+            let atTop = y <= 0.5, atBottom = y + viewH >= docH - 0.5
+            let dy = event.scrollingDeltaY
+            if docH <= viewH + 0.5 || (atTop && dy > 0) || (atBottom && dy < 0) {
+                nextResponder?.scrollWheel(with: event); return
+            }
+            super.scrollWheel(with: event)
+        }
+    }
+    final class DynamicScrollView: PassthroughScrollView {
         var dynamicBackground: NSColor = DesignSystem.inputBackground {
             didSet { needsDisplay = true }
         }

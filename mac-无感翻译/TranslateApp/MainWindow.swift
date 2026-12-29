@@ -173,6 +173,7 @@ private final class NavButton: NSButton {
         applyColors()
     }
 
+    func setDot(_ on: Bool) { badgeCount = on ? 1 : 0; badgeLabel.stringValue = " • "; badgeLabel.isHidden = !on || isCollapsed; needsDisplay = true }
     func setBadge(count: Int) {
         badgeCount = count
         badgeLabel.stringValue = count > 99 ? " 99+ " : " \(count) "
@@ -1015,6 +1016,11 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
             if let msg = note.userInfo?["message"] as? String {
                 self?.setStatus(msg)
             }
+        }
+        NotificationCenter.default.addObserver(
+            forName: Notification.Name("wuglow.updateAvailable"), object: nil,
+            queue: .main) { [weak self] note in
+            self?.navButtons[.about]?.setDot(note.object as? Bool ?? false)
         }
         NotificationCenter.default.addObserver(
             forName: Notification.Name("wuglow.showPage"), object: nil,

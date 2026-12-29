@@ -568,8 +568,9 @@ final class MemoryService {
             let termID = row["term_id"]?.stringValue ?? ""
             let kind = row["kind"]?.stringValue ?? "word"
             // 自动到期只收词/短语；用户手动加入的长句/段落也必须能复习
-            let manuallyScheduled = schedules[termID] != nil
-            guard kind == "word" || kind == "phrase" || manuallyScheduled,
+            // p3i 长中文段落不进复习（手动加入也不收段落）
+            guard ReviewEligibility.isEligible(
+                    lemma: row["lemma"]?.stringValue ?? "", kind: kind),
                   let answer = translations[termID], !answer.translation.isEmpty
             else { continue }
             var st = TermState()

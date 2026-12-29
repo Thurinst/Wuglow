@@ -82,7 +82,7 @@ final class MemoryPanelWindowController: NSWindowController,
     private let reviewText: NSTextView
     private let profileScroll: NSScrollView
     private let profileText: NSTextView
-    private let pageScroll = NSScrollView()
+    private let pageScroll = DesignSystem.PassthroughScrollView()
     // p2z 原型开关替代系统复选框（蓝勾系统色），标题走 setRow 左列
     private let collectCheck = DesignSystem.ProtoSwitch()
     private let retrievalCheck = DesignSystem.ProtoSwitch()
@@ -167,6 +167,11 @@ final class MemoryPanelWindowController: NSWindowController,
         let label = DesignSystem.wrappingLabel(
             hint, font: DesignSystem.hintFont,
             color: DesignSystem.mutedText)
+        let reviewSectionTitle = stepTitle(0, "先想译法，再点「显示译法」，最后标记记得或不记得。")
+        // p3i 复习展示总开关默认关：关则整段不展示（记录照常）
+        let showReview = TranslateSettings.shared.showReview
+        reviewSectionTitle.isHidden = !showReview
+        reviewCard.isHidden = !showReview
         let stack = NSStackView(views: [title, label])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -293,7 +298,7 @@ final class MemoryPanelWindowController: NSWindowController,
         tableView.intercellSpacing = NSSize(width: 0, height: 0)
         tableView.headerView = nil
         tableView.rowHeight = 28
-        let tableScroll = NSScrollView()
+        let tableScroll = DesignSystem.PassthroughScrollView()
         tableScroll.documentView = tableView
         DesignSystem.configureScrollView(tableScroll, bottomInset: 0)
         tableScroll.drawsBackground = false
@@ -622,7 +627,7 @@ final class MemoryPanelWindowController: NSWindowController,
             pageTitle, pageHint, layersCard, memoryGrid, sourceCard,
             profileCard, pendingTitle,
             feedbackLabel,
-            stepTitle(0, "先想译法，再点「显示译法」，最后标记记得或不记得。"),
+            reviewSectionTitle,
             reviewCard,
             stepTitle(1, "搜索或点一行词条，下方详情会显示原文、译法和朗读；再点「加入今日复习」。"),
             searchRow, tableCard, detailCard, // 列表先于详情，首屏可见
