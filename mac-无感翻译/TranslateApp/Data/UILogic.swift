@@ -206,6 +206,34 @@ enum EnglishAccent: String, CaseIterable {
     }
 }
 
+
+/// p3i DeepSeek 无口音参数的可用办法：按口音转换英美拼写变体
+/// （colour/color 等）再合成，缓存键已含口音 locale 分开存；
+/// 效果弱于本地音色，设置页明示。词/短语仍走本地保证区别。
+/// 纯函数放 UILogic（Foundation only）以便数据层单测直接覆盖；
+/// SpeechService.accentVariantText 仅作转发。
+enum AccentVariantText {
+    static func convert(_ text: String, lang: String) -> String {
+        let pairs = [("color","colour"),("favorite","favourite"),("center","centre"),
+            ("organize","organise"),("realize","realise"),("behavior","behaviour"),
+            ("neighbor","neighbour"),("labor","labour"),("theater","theatre"),
+            ("program","programme"),("check","cheque"),("gray","grey"),
+            ("license","licence"),("practice","practise"),("traveling","travelling"),
+            ("canceled","cancelled"),("modeling","modelling"),("fueling","fuelling")]
+        var out = text
+        for (us, uk) in pairs {
+            if lang == "en-GB" {
+                out = out.replacingOccurrences(of: us, with: uk)
+                    .replacingOccurrences(of: us.capitalized, with: uk.capitalized)
+            } else if lang == "en-US" {
+                out = out.replacingOccurrences(of: uk, with: us)
+                    .replacingOccurrences(of: uk.capitalized, with: us.capitalized)
+            }
+        }
+        return out
+    }
+}
+
 enum ReviewEligibility {
     /// p3i 复习只收英文词/短语（≤4词、≤40字、含字母、无长中文段落）
     static func isEligible(lemma: String, kind: String) -> Bool {

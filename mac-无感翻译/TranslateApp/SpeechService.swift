@@ -587,23 +587,7 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
     /// （colour/color 等）再合成，缓存键已含口音 locale 分开存；
     /// 效果弱于本地音色，设置页明示。词/短语仍走本地保证区别。
     static func accentVariantText(_ text: String, lang: String) -> String {
-        let pairs = [("color","colour"),("favorite","favourite"),("center","centre"),
-            ("organize","organise"),("realize","realise"),("behavior","behaviour"),
-            ("neighbor","neighbour"),("labor","labour"),("theater","theatre"),
-            ("program","programme"),("check","cheque"),("gray","grey"),
-            ("license","licence"),("practice","practise"),("traveling","travelling"),
-            ("canceled","cancelled"),("modeling","modelling"),("fueling","fuelling")]
-        var out = text
-        for (us, uk) in pairs {
-            if lang == "en-GB" {
-                out = out.replacingOccurrences(of: us, with: uk)
-                    .replacingOccurrences(of: us.capitalized, with: uk.capitalized)
-            } else if lang == "en-US" {
-                out = out.replacingOccurrences(of: uk, with: us)
-                    .replacingOccurrences(of: uk.capitalized, with: us.capitalized)
-            }
-        }
-        return out
+        AccentVariantText.convert(text, lang: lang)
     }
     /// 播放 DeepSeek 返回的 WAV；解码/播放失败返回 false 由调用方回退系统语音
     private func playAudio(_ data: Data) -> Bool {
