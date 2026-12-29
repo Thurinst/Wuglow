@@ -666,7 +666,7 @@ do {
     check(mem.learningQueue().contains {
         $0.state.lemma == "brake" && $0.translation == "刹车" },
           "learn manual added term appears in queue")
-    // 长句/段落手动加入也必须能复习（自动到期仍只收词/短语）
+    // p3i 复习只收英文词/短语：长句/段落手动加入也拒绝、不进队列
     let longSentence = "this is a very long sentence that should wrap inside the detail area instead of stretching the whole window"
     _ = try mstats.recordTranslationSuccessSync(
         text: longSentence, sourceLang: "en", targetLang: "zh",
@@ -677,11 +677,16 @@ do {
     let longTermID = MemoryService.termID(
         lemma: longSentence, lang: "en", category: "sentence",
         sentenceHash: MemoryService.sentenceHash(for: longSentence))
-    check(try mem.addToTodayReview(termID: longTermID),
-          "learn long sentence manual add")
-    check(mem.learningQueue(limit: 1000).contains {
+    check(try mem.addToTodayReview(termID: longTermID) == false,
+          "learn long sentence manual add rejected p3i")
+    check(!mem.learningQueue(limit: 1000).contains {
         $0.state.lemma == longSentence },
-          "learn long sentence appears after manual add")
+          "learn long sentence stays out of queue p3i")
+    check(ReviewEligibility.isEligible(lemma: "brake pedal", kind: "phrase"),
+          "learn english phrase eligible p3i")
+    check(!ReviewEligibility.isEligible(
+              lemma: "这是一个很长的中文段落不应该进入今日复习队列里面", kind: "sentence"),
+          "learn chinese paragraph ineligible p3i")
     check(try mem.addToTodayReview(termID: "nonexistent|en") == false,
           "learn manual add unknown term rejected")
     // 详情译法优先级：纠错 > 已确认术语 > 最近翻译

@@ -663,8 +663,13 @@ final class MemoryService {
     func addToTodayReview(termID: String, now: Date = Date()) throws -> Bool {
         guard settings.collectEnabled, settings.retrievalEnabled,
               presentation(termID: termID).translation.isEmpty == false,
-              (try? db.query("SELECT term_id FROM term_state WHERE term_id = ?;",
-                             [.text(termID)]))?.first != nil
+              let termRow = (try? db.query(
+                  "SELECT lemma, kind FROM term_state WHERE term_id = ?;",
+                  [.text(termID)]))?.first,
+              // p3i 复习只收英文词/短语：长句/段落手动加入也拒绝，不写排期
+              ReviewEligibility.isEligible(
+                  lemma: termRow["lemma"]?.stringValue ?? "",
+                  kind: termRow["kind"]?.stringValue ?? "")
         else { return false }
         let existing = scheduleRows()[termID]
         _ = try db.execute(

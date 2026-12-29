@@ -113,6 +113,8 @@ final class MemoryPanelWindowController: NSWindowController,
         font: DesignSystem.hintFont, color: DesignSystem.mutedText)
     private var advancedStack: NSStackView?
     private var advancedButton: NSButton?
+    private weak var reviewSectionTitleView: NSView?
+    private weak var reviewCardView: NSView?
     private var reviewQueue: [ReviewCard] = []
     private var reviewRevealed = false
     private var rows: [TermState] = []
@@ -121,6 +123,10 @@ final class MemoryPanelWindowController: NSWindowController,
     private var rootView: NSView?
     var embeddableContentView: NSView? { rootView }
     func refresh() {
+        // p3i 复习展示总开关默认关：关则整段不展示（记录照常）
+        let showReview = TranslateSettings.shared.showReview
+        reviewSectionTitleView?.isHidden = !showReview
+        reviewCardView?.isHidden = !showReview
         refreshSettings(); refreshCandidates(); refreshLearning(); runSearch()
     }
     private var selectedTermID: String?
@@ -167,11 +173,6 @@ final class MemoryPanelWindowController: NSWindowController,
         let label = DesignSystem.wrappingLabel(
             hint, font: DesignSystem.hintFont,
             color: DesignSystem.mutedText)
-        let reviewSectionTitle = stepTitle(0, "先想译法，再点「显示译法」，最后标记记得或不记得。")
-        // p3i 复习展示总开关默认关：关则整段不展示（记录照常）
-        let showReview = TranslateSettings.shared.showReview
-        reviewSectionTitle.isHidden = !showReview
-        reviewCard.isHidden = !showReview
         let stack = NSStackView(views: [title, label])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -272,6 +273,14 @@ final class MemoryPanelWindowController: NSWindowController,
         reviewStack.spacing = DesignSystem.space8
         reviewStack.translatesAutoresizingMaskIntoConstraints = false
         let reviewCard = DesignSystem.card(reviewStack)
+        let reviewSectionTitle = stepTitle(
+            0, "先想译法，再点「显示译法」，最后标记记得或不记得。")
+        // p3i 复习展示总开关默认关：关则整段不展示（记录照常）
+        let showReview = TranslateSettings.shared.showReview
+        reviewSectionTitle.isHidden = !showReview
+        reviewCard.isHidden = !showReview
+        reviewSectionTitleView = reviewSectionTitle
+        reviewCardView = reviewCard
 
         // 第二步：词条列表（截断）+ 详情（换行滚动）
         let columns: [(String, String, CGFloat, CGFloat)] = [
@@ -924,7 +933,8 @@ final class MemoryPanelWindowController: NSWindowController,
                     self.refreshLearning(message: text, preferTermID: termID)
                 } else {
                     self.setFeedback(
-                        "没能加入：这个词条还没有可用译法，或记忆采集/检索已关闭。先翻译一次或开启采集再试。")
+                        "没能加入：复习只收英文词/短语（不超过4词），长句/段落不进复习；"
+                        + "或这个词条还没有可用译法、记忆采集/检索已关闭。")
                 }
             }
         }
