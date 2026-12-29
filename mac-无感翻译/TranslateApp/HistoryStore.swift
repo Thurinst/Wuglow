@@ -72,6 +72,14 @@ final class HistoryStore {
         load()
     }
 
+    /// 云同步合并结果一次性落本地（合并在 CloudSyncClient 纯函数完成，
+    /// 全部拉取成功后才调用，离线失败不走到这里）
+    func applySyncedRecords(_ merged: [HistoryRecord]) {
+        records = merged
+        save()
+        postChange()
+    }
+
     /// 备份导入/回滚替换 history.json 后重读并通知 UI 刷新
     func reloadFromDisk() {
         records = []

@@ -122,6 +122,14 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     // p2z TTS 缓存失效入口 + 回退明示状态行
     private let ttsCacheLabel = DesignSystem.mutedTextLabel("")
     private let backupStatusLabel = DesignSystem.mutedTextLabel("")
+    // 账户与云同步（阶段 E）：状态只读非机密标记，打开设置页不读钥匙串
+    private let cloudClient = CloudSyncClient()
+    private let cloudServerField = NSTextField(string: "")
+    private let cloudEmailField = NSTextField(string: "")
+    private let cloudPasswordField = NSSecureTextField(string: "")
+    private let cloudSyncSwitch = DesignSystem.ProtoSwitch()
+    private let cloudStatusLabel = DesignSystem.mutedTextLabel("")
+    private var cloudBusy = false
     private let speechStatusLabel = DesignSystem.mutedTextLabel("")
     private var deepSeekVoiceRow: NSView?
     private var deepSeekHintLabel: NSTextField?
@@ -252,6 +260,25 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         return item
     }
 
+    private func cloudButtonGroup(
+        _ items: [(String, Selector)]) -> NSStackView {
+        let buttons = items.map { title, action in
+            DesignSystem.protoButton(title, small: true, target: self,
+                                     action: action)
+        }
+        for b in buttons {
+            b.translatesAutoresizingMaskIntoConstraints = false
+            b.setContentCompressionResistancePriority(
+                .defaultLow, for: .horizontal)
+        }
+        let g = NSStackView(views: buttons)
+        g.orientation = .horizontal
+        g.alignment = .centerY
+        g.spacing = 8
+        g.translatesAutoresizingMaskIntoConstraints = false
+        return g
+    }
+
     /// 原型 .set-row（DesignSystem.setRow）：标题+说明左、控件固定右列
     /// 与标题顶对齐、分隔线；开关为原型绿色 ProtoSwitch
     private func setRow(_ title: String, _ desc: String,
@@ -306,6 +333,15 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
                       clipboardCheck] {
             check.target = self
             check.action = #selector(saveAll)
+        }
+        cloudSyncSwitch.target = self
+        cloudSyncSwitch.action = #selector(toggleCloudSync)
+        cloudServerField.placeholderString =
+            CloudSyncConfig.placeholderBaseURL
+        cloudEmailField.placeholderString = "you@example.com"
+        cloudPasswordField.placeholderString = "8–128 位"
+        for f in [cloudServerField, cloudEmailField, cloudPasswordField] {
+            DesignSystem.flexibleWidth(f, preferred: 340)
         }
         memoryCollectSwitch.target = self
         memoryCollectSwitch.action = #selector(toggleMemoryCollect)
@@ -646,6 +682,64 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
                            action: #selector(showRollbackPoints))),
                 backupStatusLabel,
             ]),
+            settingsCard("账户与云同步", badge: "默认关 · 可选", [
+                hint("可选功能：登录后可把设置与翻译历史同步到你的账户，"
+                     + "多台 Mac 共用。不同步记忆库，不上传 API Key；"
+                     + "离线或服务器不可用时本地翻译、历史与记忆完全不受影响。"
+                     + "登录令牌只存本机钥匙串。"),
+                row("服务器地址", cloudServerField),
+                setRow("保存服务器地址",
+                       "默认是占位地址，未改成真实服务器前不会发送任何数据。"
+                       + "须为 https（本机联调可用 http://localhost）。",
+                       DesignSystem.protoButton(
+                           "保存地址", small: true, target: self,
+                           action: #selector(saveCloudServer))),
+                row("邮箱", cloudEmailField),
+                row("密码", cloudPasswordField),
+                setRow("登录 / 注册",
+                       "新用户先注册（密码 8–128 位），验证邮件会发到邮箱；"
+                       + "未验证可登录查看状态，但同步会被服务器拒绝，"
+                       + "点验证链接后即可同步。",
+                       cloudButtonGroup([
+                           ("登录", #selector(cloudLogin)),
+                           ("注册", #selector(cloudRegister)),
+                       ])),
+                setRow("邮箱验证",
+                       "没收到验证邮件可重发（有频率限制）；验证后点"
+                       + "「刷新状态」确认。",
+                       cloudButtonGroup([
+                           ("重发验证邮件", #selector(cloudResendVerify)),
+                           ("刷新状态", #selector(cloudRefreshMe)),
+                       ])),
+                setRow("忘记密码",
+                       "先发重置邮件，再凭邮件中的令牌设置新密码；"
+                       + "重置后所有设备需重新登录。",
+                       cloudButtonGroup([
+                           ("发送重置邮件", #selector(cloudResetRequest)),
+                           ("凭令牌重置…", #selector(cloudResetConfirm)),
+                       ])),
+                setRow("云同步",
+                       "开启后点「立即同步」手动同步设置与历史（不自动后台"
+                       + "同步）。同步不开启剪贴板监听等敏感开关。",
+                       cloudSyncSwitch),
+                setRow("手动同步",
+                       "拉取并推送设置与历史；失败只报状态，本地数据不改动。",
+                       DesignSystem.protoButton(
+                           "立即同步", small: true, target: self,
+                           action: #selector(cloudSyncNow))),
+                setRow("登出",
+                       "吊销本机登录令牌；本机历史、记忆与设置保留。",
+                       DesignSystem.protoButton(
+                           "登出", small: true, target: self,
+                           action: #selector(cloudLogout))),
+                setRow("删除账户",
+                       "立即删除服务器上的账户、设置与历史（不可恢复）；"
+                       + "本机数据保留。需二次确认。",
+                       DesignSystem.protoButton(
+                           "删除账户…", small: true, target: self,
+                           action: #selector(cloudDeleteAccount))),
+                cloudStatusLabel,
+            ]),
             settingsCard("快捷键", hotkeyViews),
         ]
 
@@ -792,6 +886,202 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         }
     }
 
+
+    // MARK: 账户与云同步（阶段 E）
+
+    /// 状态行只用非机密标记刷新，不读钥匙串、不发请求
+    private func refreshCloudStatus(_ extra: String? = nil) {
+        cloudServerField.stringValue = cloudClient.baseURLString
+        if cloudEmailField.stringValue.isEmpty {
+            cloudEmailField.stringValue = cloudClient.email
+        }
+        cloudSyncSwitch.state = cloudClient.syncEnabled ? .on : .off
+        var lines: [String] = []
+        if !cloudClient.isConfigured {
+            lines.append("服务器未配置（占位地址），云同步不可用，"
+                         + "本地功能不受影响。")
+        } else if cloudClient.isLoggedIn {
+            lines.append("已登录：\(cloudClient.email)"
+                + (cloudClient.emailVerified
+                   ? "（邮箱已验证）"
+                   : "（邮箱未验证：请点验证邮件中的链接，验证前不能同步）"))
+            if let last = cloudClient.lastSyncAt {
+                let fmt = DateFormatter()
+                fmt.dateStyle = .medium
+                fmt.timeStyle = .short
+                lines.append("上次同步：\(fmt.string(from: last))")
+            } else {
+                lines.append("尚未同步过。")
+            }
+        } else {
+            lines.append("未登录。云同步默认关，不影响本地使用。")
+        }
+        if let extra { lines.append(extra) }
+        cloudStatusLabel.stringValue = lines.joined(separator: "\n")
+    }
+
+    private func cloudRun(_ busyText: String,
+                          _ work: @escaping () async throws -> String) {
+        guard !cloudBusy else { return }
+        cloudBusy = true
+        cloudStatusLabel.stringValue = busyText
+        Task { @MainActor in
+            defer { self.cloudBusy = false }
+            do {
+                let done = try await work()
+                self.refreshCloudStatus(done)
+            } catch let e as CloudSyncError {
+                self.refreshCloudStatus(e.userMessage)
+            } catch {
+                self.refreshCloudStatus(
+                    "云同步失败：\(error)。本地数据未改动。")
+            }
+        }
+    }
+
+    @objc private func saveCloudServer() {
+        let raw = cloudServerField.stringValue
+        if cloudClient.saveServerURL(raw) {
+            refreshCloudStatus(cloudClient.isConfigured
+                ? "服务器地址已保存。"
+                : "已保存占位地址：未配置真实服务器前不会发送任何数据。")
+        } else {
+            refreshCloudStatus(CloudSyncError.invalidServerURL.userMessage)
+        }
+    }
+
+    @objc private func toggleCloudSync() {
+        let on = cloudSyncSwitch.state == .on
+        cloudClient.setSyncEnabled(on)
+        refreshCloudStatus(on
+            ? (cloudClient.isLoggedIn
+               ? "云同步已开启，点「立即同步」手动同步。"
+               : "云同步已开启；登录并验证邮箱后才能同步。")
+            : "云同步已关闭，本地照常使用。")
+    }
+
+    @objc private func cloudRegister() {
+        let email = cloudEmailField.stringValue
+        let password = cloudPasswordField.stringValue
+        cloudRun("正在注册…") { [cloudClient] in
+            let resp = try await cloudClient.register(
+                email: email, password: password)
+            // 未验证可登录：顺带登录拿到令牌，方便重发/刷新验证状态
+            _ = try? await cloudClient.login(
+                email: email, password: password)
+            return resp.emailVerified
+                ? "注册成功，邮箱已验证，可开启同步。"
+                : "注册成功，验证邮件已发送到 \(resp.email)："
+                  + "请点邮件中的链接完成验证，验证前不能同步；"
+                  + "本地功能不受影响。"
+        }
+    }
+
+    @objc private func cloudLogin() {
+        let email = cloudEmailField.stringValue
+        let password = cloudPasswordField.stringValue
+        cloudRun("正在登录…") { [cloudClient] in
+            let tokens = try await cloudClient.login(
+                email: email, password: password)
+            return tokens.emailVerified
+                ? "登录成功，邮箱已验证。"
+                : "登录成功，但邮箱未验证：请点验证邮件中的链接，"
+                  + "或点「重发验证邮件」。验证前不能同步。"
+        }
+    }
+
+    @objc private func cloudResendVerify() {
+        cloudRun("正在重发验证邮件…") { [cloudClient] in
+            try await cloudClient.resendVerification()
+            return "验证邮件已重发，请查收（注意垃圾箱）。"
+        }
+    }
+
+    @objc private func cloudRefreshMe() {
+        cloudRun("正在刷新账户状态…") { [cloudClient] in
+            let me = try await cloudClient.me()
+            return me.emailVerified
+                ? "邮箱已验证，可以同步。"
+                : "邮箱仍未验证：请点验证邮件中的链接后再刷新。"
+        }
+    }
+
+    @objc private func cloudResetRequest() {
+        let email = cloudEmailField.stringValue
+        cloudRun("正在发送重置邮件…") { [cloudClient] in
+            try await cloudClient.requestPasswordReset(email: email)
+            return "若该邮箱已注册，重置邮件已发送；"
+                + "拿到令牌后点「凭令牌重置…」。"
+        }
+    }
+
+    @objc private func cloudResetConfirm() {
+        let alert = NSAlert()
+        alert.messageText = "凭令牌重置密码"
+        alert.informativeText = "填入重置邮件中的令牌与新密码（8–128 位）。"
+            + "重置后所有设备需重新登录。"
+        let tokenField = NSTextField(
+            frame: NSRect(x: 0, y: 34, width: 320, height: 24))
+        tokenField.placeholderString = "重置令牌"
+        let newPasswordField = NSSecureTextField(
+            frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        newPasswordField.placeholderString = "新密码（8–128 位）"
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 64))
+        box.addSubview(tokenField)
+        box.addSubview(newPasswordField)
+        alert.accessoryView = box
+        alert.addButton(withTitle: "重置密码")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let token = tokenField.stringValue
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let newPassword = newPasswordField.stringValue
+        cloudRun("正在重置密码…") { [cloudClient] in
+            try await cloudClient.confirmPasswordReset(
+                token: token, newPassword: newPassword)
+            return "密码已重置，本机已登出，请用新密码重新登录。"
+        }
+    }
+
+    @objc private func cloudSyncNow() {
+        cloudRun("正在同步…") { [cloudClient] in
+            let report = try await cloudClient.syncNow(
+                localHistory: HistoryStore.shared.records) { merged in
+                DispatchQueue.main.async {
+                    HistoryStore.shared.applySyncedRecords(merged)
+                }
+            }
+            return report.text
+        }
+    }
+
+    @objc private func cloudLogout() {
+        cloudRun("正在登出…") { [cloudClient] in
+            await cloudClient.logout()
+            return "已登出，本机历史、记忆与设置保留。"
+        }
+    }
+
+    @objc private func cloudDeleteAccount() {
+        let alert = NSAlert()
+        alert.messageText = "删除云同步账户？"
+        alert.informativeText = "将立即删除服务器上的账户、已同步设置与历史，"
+            + "不可恢复。本机历史、记忆与设置保留。"
+        alert.addButton(withTitle: "继续")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let confirm = NSAlert()
+        confirm.messageText = "再次确认删除账户"
+        confirm.informativeText = "删除后该邮箱的云端数据全部清除，"
+            + "且无法撤销。确定删除？"
+        confirm.addButton(withTitle: "删除账户")
+        confirm.addButton(withTitle: "取消")
+        guard confirm.runModal() == .alertFirstButtonReturn else { return }
+        cloudRun("正在删除账户…") { [cloudClient] in
+            try await cloudClient.deleteAccount()
+            return "账户已删除，云同步已关闭；本机数据保留。"
+        }
+    }
 
     // MARK: 本地备份（阶段 C）
 
@@ -1064,6 +1354,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         }
         updateFieldVisibility()
         refreshTTSCacheLabel()
+        refreshCloudStatus()
         if let last = UserDefaults.standard.object(
                 forKey: "lastBackupExportAt") as? Date {
             let fmt = DateFormatter()

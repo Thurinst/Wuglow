@@ -1884,5 +1884,230 @@ do {
     check(false, "backup suite threw: \(error)")
 }
 
+// MARK: 云同步客户端（阶段 E）：假传输层，不联网
+final class FakeCloudTransport: CloudSyncTransport {
+    var requests: [URLRequest] = []
+    var handler: (URLRequest) throws -> (Int, String) = { _ in (200, "{}") }
+    func send(_ request: URLRequest) async throws
+        -> (Data, HTTPURLResponse) {
+        requests.append(request)
+        let (status, body) = try handler(request)
+        let resp = HTTPURLResponse(
+            url: request.url!, statusCode: status, httpVersion: nil,
+            headerFields: status == 429 ? ["Retry-After": "30"] : nil)!
+        return (Data(body.utf8), resp)
+    }
+}
+final class AsyncBox { var error: Error? }
+func runAsync(_ work: @escaping () async throws -> Void) -> Error? {
+    let box = AsyncBox()
+    let sem = DispatchSemaphore(value: 0)
+    Task {
+        do { try await work() } catch { box.error = error }
+        sem.signal()
+    }
+    sem.wait()
+    return box.error
+}
+do {
+    // 配置与校验
+    check(CloudSyncConfig.normalizedBaseURL(
+            "https://sync.example.org/v1/") == "https://sync.example.org/v1"
+          && CloudSyncConfig.normalizedBaseURL(
+            "http://localhost:8080/v1") != nil
+          && CloudSyncConfig.normalizedBaseURL(
+            "http://sync.example.org/v1") == nil
+          && CloudSyncConfig.normalizedBaseURL("not a url") == nil,
+          "cloud server url https-only except localhost")
+    check(CloudSyncConfig.isValidEmail("a@b.co")
+          && !CloudSyncConfig.isValidEmail("a@b")
+          && !CloudSyncConfig.isValidEmail("a b@c.co")
+          && CloudSyncConfig.isValidPassword("12345678")
+          && !CloudSyncConfig.isValidPassword("short"),
+          "cloud email/password validation")
+
+    let suite = "cloud-tests-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    let secrets = FakeStore()
+    let transport = FakeCloudTransport()
+    let client = CloudSyncClient(defaults: defaults,
+                                 transport: transport, secrets: secrets)
+    // 占位地址：不发请求
+    let placeholderErr = runAsync {
+        _ = try await client.register(email: "a@b.co",
+                                      password: "12345678")
+    }
+    check(placeholderErr as? CloudSyncError == .notConfigured
+          && transport.requests.isEmpty && !client.isConfigured,
+          "cloud placeholder sends nothing")
+    check(client.saveServerURL("https://sync.example.org/v1")
+          && client.isConfigured
+          && !client.saveServerURL("http://evil.example.org/v1"),
+          "cloud save server url validated")
+
+    // 注册→登录：token 只进 SecretStore，defaults 无明文
+    transport.handler = { req in
+        switch req.url!.path {
+        case "/v1/auth/register":
+            return (201, #"{"user_id":"u1","email":"a@b.co","email_verified":false}"#)
+        case "/v1/auth/login":
+            return (200, #"{"access_token":"AT1","refresh_token":"RT1","token_type":"Bearer","expires_in":900,"user_id":"u1","email_verified":false}"#)
+        case "/v1/auth/me":
+            return (200, #"{"user_id":"u1","email":"a@b.co","email_verified":true,"token_valid":true}"#)
+        default:
+            return (200, #"{"message":"ok"}"#)
+        }
+    }
+    var regVerified = true
+    let loginErr = runAsync {
+        let reg = try await client.register(email: "a@b.co",
+                                            password: "12345678")
+        regVerified = reg.emailVerified
+        _ = try await client.login(email: "a@b.co", password: "12345678")
+        _ = try await client.resendVerification()
+        _ = try await client.me()
+    }
+    check(loginErr == nil && !regVerified && client.isLoggedIn
+          && client.emailVerified
+          && secrets.values[CloudSyncClient.accessAccount] == "AT1"
+          && secrets.values[CloudSyncClient.refreshAccount] == "RT1"
+          && defaults.string(forKey: CloudSyncConfig.emailKey) == "a@b.co",
+          "cloud register/login/me, tokens in keychain store")
+    check(transport.requests.allSatisfy {
+              $0.httpMethod == "GET"
+              || $0.value(forHTTPHeaderField: "Idempotency-Key") != nil }
+          && transport.requests.contains {
+              $0.value(forHTTPHeaderField: "Authorization") == "Bearer AT1" },
+          "cloud idempotency key on writes, bearer on authed")
+    let defaultsDump = defaults.dictionaryRepresentation().values
+        .map { "\($0)" }.joined()
+    check(!defaultsDump.contains("AT1") && !defaultsDump.contains("RT1"),
+          "cloud tokens never in UserDefaults")
+
+    // 401 → refresh 轮换 → 重试成功
+    var meCalls = 0
+    transport.handler = { req in
+        switch req.url!.path {
+        case "/v1/auth/me":
+            meCalls += 1
+            return meCalls == 1
+                ? (401, #"{"error":{"code":"unauthorized","message":"expired","retryable":false}}"#)
+                : (200, #"{"user_id":"u1","email":"a@b.co","email_verified":true,"token_valid":true}"#)
+        case "/v1/auth/refresh":
+            return (200, #"{"access_token":"AT2","refresh_token":"RT2","token_type":"Bearer","expires_in":900,"user_id":"u1","email_verified":true}"#)
+        default: return (200, "{}")
+        }
+    }
+    let refreshErr = runAsync { _ = try await client.me() }
+    check(refreshErr == nil && meCalls == 2
+          && secrets.values[CloudSyncClient.accessAccount] == "AT2",
+          "cloud 401 refresh rotation retry")
+
+    // 手动同步：设置允许清单 + 历史并集/tombstone/删除传播
+    client.setSyncEnabled(true)
+    var localRec = HistoryRecord(source: "brake", translation: "制动器",
+                                 engine: "test", sourceLang: "en",
+                                 targetLang: "zh")
+    localRec.favorite = true
+    let goneID = UUID()
+    defaults.set([goneID.uuidString.lowercased()],
+                 forKey: CloudSyncConfig.syncedIDsKey)
+    let remoteID = UUID()
+    var deletedPaths: [String] = []
+    var pushedHistory = false
+    transport.handler = { req in
+        switch (req.httpMethod!, req.url!.path) {
+        case ("GET", "/v1/settings"):
+            return (200, #"{"items":[{"setting_key":"engine","setting_value":"deepL","updated_at":"2026-12-29T00:00:00Z","server_updated_at":"2026-12-29T00:00:00Z"},{"setting_key":"clipboardWatch","setting_value":true,"updated_at":"2026-12-29T00:00:00Z","server_updated_at":"2026-12-29T00:00:00Z"},{"setting_key":"apiKey","setting_value":"SECRET","updated_at":"2026-12-29T00:00:00Z","server_updated_at":"2026-12-29T00:00:00Z"}],"server_time":"2026-12-29T00:00:00Z"}"#)
+        case ("PUT", "/v1/settings"):
+            let body = String(data: req.httpBody ?? Data(), encoding: .utf8) ?? ""
+            return body.contains("SECRET") || body.contains("apiKey")
+                ? (400, #"{"error":{"code":"invalid_argument","message":"secret pushed","retryable":false}}"#)
+                : (200, #"{"items":[],"server_time":"2026-12-29T00:00:00Z"}"#)
+        case ("POST", "/v1/history/batch"):
+            pushedHistory = true
+            return (200, #"{"results":[],"server_time":"2026-12-29T00:00:00Z"}"#)
+        case ("GET", "/v1/history"):
+            return (200, "{\"items\":[{\"id\":\"\(remoteID.uuidString.lowercased())\",\"source_text\":\"wheel\",\"translated_text\":\"车轮\",\"source_lang\":\"en\",\"target_lang\":\"zh\",\"app_context\":null,\"created_at\":\"2026-12-29T00:00:00Z\",\"updated_at\":\"2026-12-29T00:00:00Z\",\"server_updated_at\":\"2026-12-29T00:00:00Z\",\"device_id\":\"mac-2\",\"deleted_at\":null},{\"id\":\"\(localRec.id.uuidString.lowercased())\",\"source_text\":\"brake\",\"translated_text\":\"制动器\",\"source_lang\":\"en\",\"target_lang\":\"zh\",\"app_context\":null,\"created_at\":\"2026-12-29T00:00:00Z\",\"updated_at\":\"2026-12-29T00:00:00Z\",\"server_updated_at\":\"2026-12-29T00:00:00Z\",\"device_id\":\"mac-2\",\"deleted_at\":\"2026-12-29T01:00:00Z\"}],\"next_cursor\":\"cur1\",\"has_more\":false,\"server_time\":\"2026-12-29T00:00:00Z\"}")
+        case ("DELETE", let p) where p.hasPrefix("/v1/history/"):
+            deletedPaths.append(p)
+            return (200, "{}")
+        default: return (200, "{}")
+        }
+    }
+    var merged: [HistoryRecord] = []
+    var report: CloudSyncClient.SyncReport?
+    let syncErr = runAsync {
+        report = try await client.syncNow(localHistory: [localRec]) {
+            merged = $0
+        }
+    }
+    check(syncErr == nil && defaults.string(forKey: "engine") == "deepL"
+          && defaults.object(forKey: "clipboardWatch") == nil
+          && defaults.string(forKey: "apiKey") == nil,
+          "cloud sync settings allowlist, clipboard not auto-on, no secret")
+    check(pushedHistory
+          && deletedPaths == ["/v1/history/\(goneID.uuidString.lowercased())"]
+          && merged.map(\.source) == ["wheel"]
+          && report?.historyDeleted == 1
+          && defaults.string(forKey: CloudSyncConfig.cursorKey) == "cur1"
+          && client.lastSyncAt != nil,
+          "cloud sync history push/pull/tombstone/delete-propagation")
+
+    // 离线：抛 offline，本地不被 apply
+    transport.handler = { _ in throw URLError(.notConnectedToInternet) }
+    var appliedOffline = false
+    let offlineErr = runAsync {
+        _ = try await client.syncNow(localHistory: merged) { _ in
+            appliedOffline = true
+        }
+    }
+    var isOffline = false
+    if let e = offlineErr as? CloudSyncError, case .offline = e {
+        isOffline = true
+    }
+    check(isOffline && !appliedOffline,
+          "cloud offline leaves local untouched")
+
+    // 未验证邮箱 403
+    transport.handler = { _ in
+        (403, #"{"error":{"code":"email_not_verified","message":"email not verified","retryable":false}}"#)
+    }
+    let unverifiedErr = runAsync {
+        _ = try await client.syncNow(localHistory: []) { _ in }
+    }
+    check((unverifiedErr as? CloudSyncError)?.isEmailNotVerified == true,
+          "cloud email_not_verified surfaced")
+
+    // 重置请求 + 删账户清会话
+    transport.handler = { req in
+        req.url!.path == "/v1/auth/password/reset/request"
+            ? (202, #"{"message":"ok"}"#) : (204, "")
+    }
+    let deleteErr = runAsync {
+        try await client.requestPasswordReset(email: "a@b.co")
+        try await client.deleteAccount()
+    }
+    check(deleteErr == nil && !client.isLoggedIn && !client.syncEnabled
+          && secrets.values[CloudSyncClient.accessAccount] == nil,
+          "cloud reset request + delete account clears session")
+
+    // 历史合并纯函数：收藏取或、同原文去重
+    var fav = HistoryRecord(source: "wheel", translation: "车轮",
+                            engine: "test")
+    fav.favorite = true
+    let remoteWheel = CloudHistoryItem(
+        id: UUID().uuidString.lowercased(), sourceText: "wheel",
+        translatedText: "轮子", sourceLang: "en", targetLang: "zh",
+        appContext: nil, createdAt: "2999-01-01T00:00:00Z",
+        clientCreatedAt: nil, deviceID: "mac-2", deletedAt: nil)
+    let mergedPure = CloudSyncClient.mergeHistory(
+        local: [fav], remote: [remoteWheel])
+    check(mergedPure.count == 1 && mergedPure[0].favorite
+          && mergedPure[0].translation == "轮子",
+          "cloud mergeHistory dedupe by source keeps favorite")
+    defaults.removePersistentDomain(forName: suite)
+}
+
 print(failures == 0 ? "ALL PASS" : "\(failures) FAILURES")
 exit(failures == 0 ? 0 : 1)
