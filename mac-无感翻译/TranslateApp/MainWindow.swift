@@ -71,7 +71,7 @@ private final class NavButton: NSButton {
         layer?.cornerRadius = DesignSystem.rowRadius
         layer?.masksToBounds = true
         translatesAutoresizingMaskIntoConstraints = false
-        heightAnchor.constraint(equalToConstant: 36).isActive = true
+        heightAnchor.constraint(equalToConstant: page.isSettingsSubitem ? 30 : 36).isActive = true
 
         iconView.image = NSImage(systemSymbolName: page.symbol,
                                  accessibilityDescription: page.title)
@@ -97,7 +97,7 @@ private final class NavButton: NSButton {
         addSubview(iconView)
         addSubview(titleLabel)
         addSubview(badgeLabel)
-        iconLeading = iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10)
+        iconLeading = iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: page.isSettingsSubitem ? 26 : 10)
         iconCenterX = iconView.centerXAnchor.constraint(equalTo: centerXAnchor)
         // 折叠时必须停用标题/角标约束：隐藏视图约束仍参与求解，
         // 否则 64 宽里塞不下会把图标压没（p2k 真机只剩蓝块）。
@@ -1033,7 +1033,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
 
         var navViews: [NSView] = []
         // 原型导航分组：翻译 / 统计 / AI 个性化 / 设置
-        let groupOf: [SidebarPage: String] = [.translate: "翻译", .statistics: "统计", .memory: "AI 个性化", .settings: "设置"]
+        let groupOf: [SidebarPage: String] = [.translate: "翻译", .statistics: "统计", .memory: "AI 个性化", .settings: "设置"] // p3j 设置子项紧随通用
         for page in SidebarPage.allCases {
             if let g = groupOf[page] {
                 // 分组标题：11 粗体 faint、字距 0.8、左内距 10（原型 .grp）
@@ -1080,7 +1080,26 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
                 }
             }
         }
-        nav.addSubview(navStack)
+        // p3j：导航项变多，整栏可滚（隐藏滚动条），小窗口不裁「关于」
+        let navScroll = NSScrollView()
+        navScroll.drawsBackground = false
+        navScroll.borderType = .noBorder
+        navScroll.hasVerticalScroller = false
+        navScroll.hasHorizontalScroller = false
+        navScroll.translatesAutoresizingMaskIntoConstraints = false
+        let navDoc = DesignSystem.FlippedDocumentView()
+        navDoc.translatesAutoresizingMaskIntoConstraints = false
+        navDoc.addSubview(navStack)
+        navScroll.documentView = navDoc
+        nav.addSubview(navScroll)
+        NSLayoutConstraint.activate([
+            navScroll.topAnchor.constraint(equalTo: nav.topAnchor),
+            navScroll.leadingAnchor.constraint(equalTo: nav.leadingAnchor),
+            navScroll.trailingAnchor.constraint(equalTo: nav.trailingAnchor),
+            navScroll.bottomAnchor.constraint(equalTo: nav.bottomAnchor),
+            navDoc.widthAnchor.constraint(equalTo: navScroll.contentView.widthAnchor),
+            navDoc.heightAnchor.constraint(greaterThanOrEqualTo: navScroll.contentView.heightAnchor),
+        ])
         for view in navViews {
             view.widthAnchor.constraint(
                 equalTo: navStack.widthAnchor).isActive = true
@@ -1109,13 +1128,13 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
             navSidebarWidth!,
             // padding 16/12；首组 margin-top 2 并入顶部
             navStack.topAnchor.constraint(
-                equalTo: nav.topAnchor, constant: 18),
+                equalTo: navDoc.topAnchor, constant: 18),
             navStack.leadingAnchor.constraint(
-                equalTo: nav.leadingAnchor, constant: 12),
+                equalTo: navDoc.leadingAnchor, constant: 12),
             navStack.trailingAnchor.constraint(
-                equalTo: nav.trailingAnchor, constant: -12),
+                equalTo: navDoc.trailingAnchor, constant: -12),
             navStack.bottomAnchor.constraint(
-                lessThanOrEqualTo: nav.bottomAnchor, constant: -16),
+                equalTo: navDoc.bottomAnchor, constant: -16),
             navDivider.topAnchor.constraint(equalTo: content.topAnchor),
             navDivider.bottomAnchor.constraint(
                 equalTo: content.bottomAnchor),
@@ -1284,7 +1303,8 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
                 view = FeaturePageView(kind: .screenshot)
             case .about:
                 view = FeaturePageView(kind: .about)
-            case .settings:
+            default:
+                // 设置页族共用同一内容视图，按分类显隐
                 if settingsWC == nil {
                     settingsWC = SettingsWindowController()
                 }
@@ -1318,8 +1338,11 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         case .translate: updateEngineHint()
         case .statistics: statisticsWC?.refresh()
         case .memory: memoryWC?.refresh()
-        case .settings: settingsWC?.refresh()
-        default: break
+        default:
+            if let cat = page.settingsCategory {
+                settingsWC?.showCategory(cat)
+                settingsWC?.refresh()
+            }
         }
         updateNavSelection()
     }

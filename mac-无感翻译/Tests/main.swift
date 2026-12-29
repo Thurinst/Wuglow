@@ -1347,7 +1347,16 @@ do {
         preferred: "deepseek", resolvedDeepSeekKey: "k") == .deepseek,
         "ui speech keeps deepseek with key")
 
-    check(SidebarPage.allCases.count == 9, "ui sidebar nine pages")
+    check(SidebarPage.allCases.count == 16, "ui sidebar pages with settings subitems")
+    check(SettingsCategory.allCases.count == 8
+          && SidebarPage.settings.settingsCategory == .general
+          && SidebarPage.hotkeySettings.settingsCategory == .hotkeys
+          && SidebarPage.translate.settingsCategory == nil,
+          "ui settings categories map to sidebar")
+    check(SettingsCategory.translation.needsSaveButton
+          && !SettingsCategory.general.needsSaveButton
+          && !SettingsCategory.hotkeys.needsSaveButton,
+          "ui save button only translation settings")
     check(SidebarPage.memory.isPersonalization
           && SidebarPage.soul.isPersonalization
           && SidebarPage.identity.isPersonalization
@@ -1366,7 +1375,7 @@ do {
     check(SidebarPage.sidebarWidth(windowWidth: 1200)
           == SidebarPage.expandedWidth,
           "ui sidebar expands wide")
-    check(Set(SidebarPage.allCases.map(\.symbol)).count == 9,
+    check(Set(SidebarPage.allCases.map(\.symbol)).count == SidebarPage.allCases.count,
           "ui sidebar distinct symbols")
 
     var soul = SoulPreferences.default

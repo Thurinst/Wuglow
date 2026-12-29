@@ -106,7 +106,11 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private var hotkeyButtons: [HotkeyRecordButton] = []
     // 本地记忆三开关：采集/检索真实生效；AI 辅助规划中，禁用不伪装
     private let showReviewSwitch = DesignSystem.ProtoSwitch()
-    private var settingsCards: [(String, NSView)] = []
+    private var settingsCards: [(SettingsCategory, NSView)] = []
+    private var pageTitleView: NSView?
+    private var pageDescLabel: NSTextField?
+    private var saveButtonRow: NSView?
+    private(set) var currentCategory: SettingsCategory = .general
     private let memoryCollectSwitch = DesignSystem.ProtoSwitch()
     private let memoryRetrievalSwitch = DesignSystem.ProtoSwitch()
     private let aiAssistSwitch = DesignSystem.ProtoSwitch()
@@ -748,15 +752,12 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             settingsCard("快捷键", hotkeyViews),
         ]
 
-        // p3i 设置信息架构：顶部分类筛选，一次只看一类，不再一页拉到底
-        let cardCategories = ["通用","划词","划词","翻译","朗读","记忆","记忆","记忆","记忆","数据","账户","快捷键"]
+        // p3j 设置信息架构：分类拆到左导航子项，本页一次只看一类；
+        // 设置入口（通用）只显示通用卡，不再有顶部分类条。
+        let cardCategories: [SettingsCategory] = [
+            .general, .selection, .selection, .translation, .speech,
+            .memory, .memory, .memory, .memory, .data, .account, .hotkeys]
         settingsCards = Array(zip(cardCategories, cards))
-        let categorySeg = DesignSystem.ProtoSegmentedControl(
-            labels: ["通用","划词","翻译","朗读","记忆","数据","账户","快捷键"])
-        categorySeg.target = self
-        categorySeg.action = #selector(settingsCategoryChanged(_:))
-        categorySeg.selectedSegment = 0
-        applySettingsCategory(0)
         let saveBtn = DesignSystem.protoButton(
             "保存 Key 与服务设置", primary: true, target: self,
             action: #selector(saveAll))
@@ -767,14 +768,14 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         buttonRow.orientation = .horizontal
         buttonRow.translatesAutoresizingMaskIntoConstraints = false
 
-        let pageTitle = DesignSystem.pageHeader("设置", badge: "已实现")
-        let pageDesc = DesignSystem.pageDescription(
-            "分组清晰、长说明自动换行；隐私开关彼此独立，关采集不等于不发送，"
-            + "文案如实说明。个性化相关设置在「AI 个性化」三页，这里只放功能与隐私。"
-            + "开关与快捷键改完立即生效；Key、接口地址、模型需点右下按钮保存。")
+        let pageTitle = DesignSystem.pageHeader("通用", badge: "已实现")
+        pageTitleView = pageTitle
+        let pageDesc = DesignSystem.pageDescription("")
+        pageDescLabel = pageDesc
+        saveButtonRow = buttonRow
 
         // 整页内滚：内距 30，卡片满宽伸缩，长说明换行不贴边
-        let stack = NSStackView(views: [pageTitle, pageDesc, categorySeg] + cards
+        let stack = NSStackView(views: [pageTitle, pageDesc] + cards
                                 + [buttonRow])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -816,6 +817,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         }
         DesignSystem.preventIntrinsicStretch(stack)
         rootView = container
+        showCategory(currentCategory)
         refreshTTSCacheLabel()
         // p2z 回退明示：试听/朗读改用系统语音时状态行写明实际来源
         NotificationCenter.default.addObserver(
@@ -1326,13 +1328,31 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         }
     }
 
-    @objc private func settingsCategoryChanged(_ sender: DesignSystem.ProtoSegmentedControl) {
-        applySettingsCategory(sender.selectedSegment)
-    }
-    private func applySettingsCategory(_ idx: Int) {
-        let cats = ["通用","划词","翻译","朗读","记忆","数据","账户","快捷键"]
-        let cat = cats[min(max(idx,0),cats.count-1)]
+    /// 左导航切到某设置分类时调用：只显该类卡片，标题/说明随类变，
+    /// 保存按钮只在翻译服务页出现（其余开关/下拉/快捷键立即生效）。
+    func showCategory(_ cat: SettingsCategory) {
+        currentCategory = cat
         for (c, view) in settingsCards { view.isHidden = c != cat }
+        saveButtonRow?.isHidden = !cat.needsSaveButton
+        if let pageTitleView,
+           let title = pageTitleView.subviews.compactMap({ $0 as? NSTextField })
+               .first(where: { $0.font?.pointSize == 24 }) {
+            title.stringValue = cat.title
+        }
+        pageDescLabel?.stringValue = Self.categoryDescription(cat)
+        window?.title = "无感翻译 — \(cat.title)"
+    }
+    private static func categoryDescription(_ cat: SettingsCategory) -> String {
+        switch cat {
+        case .general: return "开机自启与状态栏显示。其余设置在左导航「设置」分组下分开。"
+        case .selection: return "划词触发方式、弹窗呈现与历史记录，改完立即生效。"
+        case .translation: return "翻译引擎、Key、接口地址与目标语言；改完点右下按钮保存。"
+        case .speech: return "朗读引擎、美式/英式发音与音色，改完立即生效。"
+        case .memory: return "本地记忆开关与隐私边界，彼此独立，关采集不等于不发送。"
+        case .data: return "完整备份导出、导入恢复与回滚点，不登录也能用。"
+        case .account: return "可选的邮箱账户与云同步；未配置服务器不发送任何数据。"
+        case .hotkeys: return "点一下按钮，再按组合键即可修改，立即生效。"
+        }
     }
     // MARK: 读写
 

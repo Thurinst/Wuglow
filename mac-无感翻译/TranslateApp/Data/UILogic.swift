@@ -7,10 +7,32 @@ import Foundation
 
 // MARK: 侧边栏导航
 
+/// 设置分类（p3j：从设置页顶部分类条拆到左导航子项，
+/// 设置页本体只留「通用」，其余分类各自成页）。
+enum SettingsCategory: String, CaseIterable {
+    case general, selection, translation, speech, memory, data, account, hotkeys
+    var title: String {
+        switch self {
+        case .general: return "通用"
+        case .selection: return "划词与弹窗"
+        case .translation: return "翻译服务"
+        case .speech: return "朗读"
+        case .memory: return "记忆与隐私"
+        case .data: return "数据与备份"
+        case .account: return "账户与同步"
+        case .hotkeys: return "快捷键"
+        }
+    }
+    /// 只有含 Key/接口/模型文本框的翻译服务页需要保存按钮；
+    /// 开关、下拉、快捷键改完立即生效，不在其他页放保存钮。
+    var needsSaveButton: Bool { self == .translation }
+}
+
 enum SidebarPage: String, CaseIterable {
-    case translate, popup, screenshot, statistics, memory, soul, identity, settings, about
-    /// 与原型一致的 9 页：主窗口/划词弹窗/截图翻译/使用统计/我的记忆/
-    /// Wuglow 的灵魂/产品身份/设置/关于（机主定版按原 HTML 原型）
+    case translate, popup, screenshot, statistics, memory, soul, identity
+    case settings, selectionSettings, translationSettings, speechSettings
+    case memorySettings, dataSettings, accountSettings, hotkeySettings, about
+    /// 原型 9 页 + p3j 设置子页 7 个（设置分组下缩进子项）
 
     var title: String {
         switch self {
@@ -21,7 +43,14 @@ enum SidebarPage: String, CaseIterable {
         case .memory: return "我的记忆"
         case .soul: return "Wuglow 的灵魂"
         case .identity: return "产品身份"
-        case .settings: return "设置"
+        case .settings: return "通用"
+        case .selectionSettings: return "划词与弹窗"
+        case .translationSettings: return "翻译服务"
+        case .speechSettings: return "朗读"
+        case .memorySettings: return "记忆与隐私"
+        case .dataSettings: return "数据与备份"
+        case .accountSettings: return "账户与同步"
+        case .hotkeySettings: return "快捷键"
         case .about: return "关于"
         }
     }
@@ -38,8 +67,34 @@ enum SidebarPage: String, CaseIterable {
         case .soul: return "sparkles"
         case .identity: return "person.text.rectangle"
         case .settings: return "slider.horizontal.3"
+        case .selectionSettings: return "cursorarrow.click"
+        case .translationSettings: return "globe"
+        case .speechSettings: return "speaker.wave.2"
+        case .memorySettings: return "lock.shield"
+        case .dataSettings: return "externaldrive"
+        case .accountSettings: return "person.crop.circle"
+        case .hotkeySettings: return "keyboard"
         case .about: return "info.circle"
         }
+    }
+
+    /// 设置页族：共用 SettingsWindowController 内容视图，按分类显隐卡片
+    var settingsCategory: SettingsCategory? {
+        switch self {
+        case .settings: return .general
+        case .selectionSettings: return .selection
+        case .translationSettings: return .translation
+        case .speechSettings: return .speech
+        case .memorySettings: return .memory
+        case .dataSettings: return .data
+        case .accountSettings: return .account
+        case .hotkeySettings: return .hotkeys
+        default: return nil
+        }
+    }
+    /// 左导航缩进子项（通用为设置分组首项，不缩进）
+    var isSettingsSubitem: Bool {
+        settingsCategory != nil && self != .settings
     }
 
     /// AI 个性化分组（记忆/灵魂/身份），侧边栏以分组标题呈现
