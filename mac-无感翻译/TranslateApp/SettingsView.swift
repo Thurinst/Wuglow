@@ -453,7 +453,9 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         secretStatusLabel.setContentCompressionResistancePriority(
             .defaultLow, for: .horizontal)
         targetPopup.addItems(withTitles: [
-            "自动（有中文→英文，否则→中文）", "固定译成中文", "固定译成英文"])
+            "自动（识别源语言→中文，中文→英文）", "固定译成中文", "固定译成英文",
+            "固定译成日文", "固定译成韩文", "固定译成法文", "固定译成德文",
+            "固定译成西班牙文", "固定译成俄文"])
         targetPopup.target = self
         targetPopup.action = #selector(saveAll)
 
@@ -570,9 +572,9 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
                 setRow("英文发音",
                        "默认美式（en-US），可改英式（en-GB）。路由规则："
                        + "英文单词与 2~3 词短语始终按此口音用系统语音"
-                       + "（发音确定）；英文长句也走本地口音音色——"
-                       + "DeepSeek 官方 TTS 无口音参数，在线做不出美/英区别，"
-                       + "故 DeepSeek 只读中文。弹窗显示实际引擎与口音。",
+                       + "（发音确定）；英文长句选 DeepSeek 时按口音转换"
+                       + "英美拼写变体再合成并分口音缓存（官方无口音参数，"
+                       + "区别弱于本地音色）。弹窗显示实际引擎与口音。",
                        controlGroup([englishAccentPopup])),
                 setRow("系统音色（中文 / 英文）",
                        "中英文分开选，可试听；英文只列所选口音音色。"
@@ -1340,7 +1342,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         apiBaseField.stringValue = s.apiBaseURL
         updateSecretPlaceholders()
         modelField.stringValue = s.model
-        targetPopup.selectItem(at: s.fixedTarget == "auto" ? 0 : (s.fixedTarget == "zh-CN" ? 1 : 2))
+        targetPopup.selectItem(at: ["auto","zh-CN","en","ja","ko","fr","de","es","ru"].firstIndex(of: s.fixedTarget) ?? 0)
         launchCheck.state = s.launchAtLogin ? .on : .off
         autoUpdateCheck.state = s.autoCheckForUpdates ? .on : .off
         statusBarNameCheck.state = s.showStatusBarName ? .on : .off
@@ -1377,6 +1379,11 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             memoryRetrievalSwitch.state = settings.retrievalEnabled ? .on : .off
         }
         updateFieldVisibility()
+        // p3i 本地口音有效性明示：已装音色数为 0 时英式不会有区别，须下载
+        let usCount = SpeechService.availableEnglishVoices(accent: .american).count
+        let gbCount = SpeechService.availableEnglishVoices(accent: .british).count
+        speechStatusLabel.stringValue = "本地音色：美式 en-US 已装 \(usCount) 个 · 英式 en-GB 已装 \(gbCount) 个"
+            + (gbCount == 0 ? "（英式未装音色，美英听不出区别：系统设置→辅助功能→朗读内容下载英式音色）" : "")
         refreshTTSCacheLabel()
         refreshCloudStatus()
         if let last = UserDefaults.standard.object(
@@ -1487,7 +1494,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             }
             alert.runModal()
         }
-        s.fixedTarget = targetPopup.indexOfSelectedItem == 0 ? "auto" : (targetPopup.indexOfSelectedItem == 1 ? "zh-CN" : "en")
+        s.fixedTarget = ["auto","zh-CN","en","ja","ko","fr","de","es","ru"][min(max(targetPopup.indexOfSelectedItem,0),8)]
         s.launchAtLogin = launchCheck.state == .on
         s.autoCheckForUpdates = autoUpdateCheck.state == .on
         s.showStatusBarName = statusBarNameCheck.state == .on

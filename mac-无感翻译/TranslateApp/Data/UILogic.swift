@@ -238,9 +238,9 @@ enum SpeechRouting {
         return words.count
     }
     static func shouldUseSystemVoice(text: String, lang: String) -> Bool {
-        // p3i DeepSeek TTS 官方无口音/locale 参数，美/英区别只能本地音色；
-        // 英文全部走本地所选口音，DeepSeek 只读中文（设置明示，不假装在线口音）
-        return lang == "en"
+        // p3i 英文词/短语本地口音保证；长句可选 DeepSeek 在线（拼写变体+分口音缓存）
+        guard lang == "en", let n = englishWordCount(text) else { return lang == "en" }
+        return n <= 3
     }
     /// 实际引擎明示文案：设置与实际不得静默不一致。
     static func actualEngineMessage(engine: String, accent: EnglishAccent,

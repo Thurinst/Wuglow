@@ -104,22 +104,23 @@ struct SessionDeadline {
 /// 规则：识别语言与目标相同则翻转目标；唯一例外是用户在主窗口明确
 /// 把源与目标都选成识别语言——那是主动润色模式，保留同语言。
 enum LanguageDirection {
+    static let supported = ["zh","en","ja","ko","fr","de","es","ru"]
+    static func norm(_ v: String) -> String {
+        if v == "zh" || v == "zh-CN" { return "zh" }
+        return supported.contains(v) ? v : "auto"
+    }
     static func resolve(detected: String, preferredSource: String,
                         preferredTarget: String) -> (source: String, target: String, isPolish: Bool) {
-        let detected = detected == "zh" ? "zh" : "en"
-        let opposite = detected == "zh" ? "en" : "zh"
-        func norm(_ v: String) -> String {
-            if v == "zh" || v == "zh-CN" { return "zh" }
-            if v == "en" { return "en" }
-            return "auto"
-        }
+        let detected = norm(detected) == "auto" ? "en" : norm(detected)
         let source = norm(preferredSource)
         var target = norm(preferredTarget)
-        // 明确同语言润色：源、目标都由用户选定且与识别语言一致
         if source == detected, target == detected {
             return (detected, detected, true)
         }
-        if target == "auto" || target == detected { target = opposite }
+        // p3i 多语言：自动目标=中文（原文中文则英文），固定目标与原文同语言时翻转
+        if target == "auto" || target == detected {
+            target = detected == "zh" ? "en" : "zh"
+        }
         return (detected, target, false)
     }
 }

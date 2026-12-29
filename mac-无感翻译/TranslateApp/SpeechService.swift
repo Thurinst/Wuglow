@@ -532,7 +532,7 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
         req.httpMethod = "POST"
         req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let body: [String: Any] = ["text": text,
+        let body: [String: Any] = ["text": Self.accentVariantText(text, lang: lang),
                                    "voice_id": voiceID == "tide" ? "tide" : "stella",
                                    "format": "wav"]
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
@@ -583,6 +583,28 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
         }
     }
 
+    /// p3i DeepSeek 无口音参数的可用办法：按口音转换英美拼写变体
+    /// （colour/color 等）再合成，缓存键已含口音 locale 分开存；
+    /// 效果弱于本地音色，设置页明示。词/短语仍走本地保证区别。
+    static func accentVariantText(_ text: String, lang: String) -> String {
+        let pairs = [("color","colour"),("favorite","favourite"),("center","centre"),
+            ("organize","organise"),("realize","realise"),("behavior","behaviour"),
+            ("neighbor","neighbour"),("labor","labour"),("theater","theatre"),
+            ("program","programme"),("check","cheque"),("gray","grey"),
+            ("license","licence"),("practice","practise"),("traveling","travelling"),
+            ("canceled","cancelled"),("modeling","modelling"),("fueling","fuelling")]
+        var out = text
+        for (us, uk) in pairs {
+            if lang == "en-GB" {
+                out = out.replacingOccurrences(of: us, with: uk)
+                    .replacingOccurrences(of: us.capitalized, with: uk.capitalized)
+            } else if lang == "en-US" {
+                out = out.replacingOccurrences(of: uk, with: us)
+                    .replacingOccurrences(of: uk.capitalized, with: us.capitalized)
+            }
+        }
+        return out
+    }
     /// 播放 DeepSeek 返回的 WAV；解码/播放失败返回 false 由调用方回退系统语音
     private func playAudio(_ data: Data) -> Bool {
         do {

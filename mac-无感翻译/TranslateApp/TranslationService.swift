@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import NaturalLanguage
 
 // MARK: - 翻译引擎
 enum TranslateEngine: String, CaseIterable {
@@ -324,13 +325,26 @@ final class TranslationService: @unchecked Sendable {
         let direction = LanguageDirection.resolve(
             detected: detectLanguage(of: text), preferredSource: "auto",
             preferredTarget: TranslateSettings.shared.fixedTarget)
-        return direction.target == "zh" ? "zh-CN" : "en"
+        return direction.target == "zh" ? "zh-CN" : direction.target
     }
 
-    /// 语言检测：含中文 -> zh，否则 -> en
+    /// p3i 多语言自动识别：文字系统先行（假名/谚文/西里尔/汉字），
+    /// 拉丁字母走系统 NLLanguageRecognizer（英法德西等），识别不到回落英文。
     func detectLanguage(of text: String) -> String {
-        let hasChinese = text.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) }
-        return hasChinese ? "zh" : "en"
+        let scalars = text.unicodeScalars
+        if scalars.contains(where: { (0x3040...0x30FF).contains($0.value) }) { return "ja" }
+        if scalars.contains(where: { (0xAC00...0xD7AF).contains($0.value) }) { return "ko" }
+        if scalars.contains(where: { (0x0400...0x04FF).contains($0.value) }) { return "ru" }
+        if scalars.contains(where: { (0x4E00...0x9FFF).contains($0.value) }) { return "zh" }
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(text)
+        if let lang = recognizer.dominantLanguage?.rawValue,
+           LanguageDirection.supported.contains(lang) { return lang }
+        return "en"
+    }
+    static func languageName(_ code: String) -> String {
+        ["zh":"Simplified Chinese","en":"English","ja":"Japanese","ko":"Korean",
+         "fr":"French","de":"German","es":"Spanish","ru":"Russian"][code] ?? code
     }
 
     func translate(_ text: String) async throws -> String {
@@ -455,7 +469,7 @@ final class TranslationService: @unchecked Sendable {
         let s = TranslateSettings.shared
         guard !s.apiKey.isEmpty else { throw TranslateError.missingKey }
         let lang = detectLanguage(of: text)
-        let langName = lang == "zh" ? "Chinese" : "English"
+        let langName = Self.languageName(lang)
         return try await openAIChat(
             system: "You are a professional editor. Proofread and polish the following \(langName) text: fix grammar, spelling and punctuation, improve fluency and style, but keep the original meaning and tone. Return ONLY the polished text, no explanation, no quotes.",
             user: text)
@@ -519,8 +533,8 @@ final class TranslationService: @unchecked Sendable {
 
     // MARK: Google 免费（translate.googleapis.com，无需 Key）
     private func googleTranslate(_ text: String, source: String, target: String) async throws -> String {
-        let tl = target == "en" ? "en" : "zh-CN"
-        let sl = source == "auto" ? "auto" : (source == "en" ? "en" : "zh-CN")
+        let tl = target == "zh" || target == "zh-CN" ? "zh-CN" : target
+        let sl = source == "auto" ? "auto" : (source == "zh" ? "zh-CN" : source)
         var comps = URLComponents(string: "https://translate.googleapis.com/translate_a/single")!
         comps.queryItems = [
             URLQueryItem(name: "client", value: "gtx"),
@@ -547,8 +561,8 @@ final class TranslationService: @unchecked Sendable {
     // MARK: OpenAI 兼容接口
     private func openAITranslate(_ text: String, source: String, target: String,
                                  ctx: MemoryContext) async throws -> String {
-        let targetName = target == "en" ? "English" : "Simplified Chinese"
-        let sourceName = source == "auto" ? "auto-detected language" : (source == "en" ? "English" : "Chinese")
+        let targetName = Self.languageName(target == "zh-CN" ? "zh" : target)
+        let sourceName = source == "auto" ? "auto-detected language" : Self.languageName(source)
         let memorySection = MemoryInjection.promptSection(ctx)
         return try await openAIChat(
             system: SoulPreferences.current.promptSection + "\n" + (memorySection.isEmpty ? "" : memorySection + "\n")
@@ -560,7 +574,7 @@ final class TranslationService: @unchecked Sendable {
     private func deepLTranslate(_ text: String, source: String, target: String) async throws -> String {
         let s = TranslateSettings.shared
         guard !s.deepLKey.isEmpty else { throw TranslateError.missingKey }
-        let tl = target == "en" ? "EN-US" : "ZH"
+        let tl = ["zh":"ZH","zh-CN":"ZH","en":"EN-US","ja":"JA","ko":"KO","fr":"FR","de":"DE","es":"ES","ru":"RU"][target] ?? "ZH"
         // Free Key 以 :fx 结尾走 api-free，否则走 api
         let host = s.deepLKey.hasSuffix(":fx") ? "https://api-free.deepl.com" : "https://api.deepl.com"
         guard let url = URL(string: "\(host)/v2/translate") else { throw TranslateError.badResponse }
@@ -570,7 +584,7 @@ final class TranslationService: @unchecked Sendable {
             URLQueryItem(name: "target_lang", value: tl),
         ]
         if source != "auto" {
-            items.append(URLQueryItem(name: "source_lang", value: source == "en" ? "EN" : "ZH"))
+            items.append(URLQueryItem(name: "source_lang", value: ["zh":"ZH","en":"EN","ja":"JA","ko":"KO","fr":"FR","de":"DE","es":"ES","ru":"RU"][source] ?? "EN"))
         }
         var comps = URLComponents()
         comps.queryItems = items

@@ -1577,7 +1577,7 @@ check(SpeechRouting.shouldUseSystemVoice(text: "brake fluid", lang: "en"),
       "english 2-word phrase routes to system voice")
 check(SpeechRouting.shouldUseSystemVoice(text: "brake fluid level", lang: "en"),
       "english 3-word phrase routes to system voice")
-check(SpeechRouting.shouldUseSystemVoice(text: "check the brake fluid level", lang: "en"),
+check(!SpeechRouting.shouldUseSystemVoice(text: "check the brake fluid level", lang: "en"),
       "english long sentence follows engine setting")
 check(SpeechRouting.actualEngineMessage(engine: "system", accent: .american, fallback: nil)
         .contains("系统语音")
@@ -2113,5 +2113,10 @@ check(ReviewEligibility.isEligible(lemma: "brake", kind: "word"), "p3i review en
 check(ReviewEligibility.isEligible(lemma: "brake fluid", kind: "phrase"), "p3i review english phrase")
 check(!ReviewEligibility.isEligible(lemma: "将一个测试 app 加入敏感排除名单", kind: "sentence"), "p3i review rejects chinese paragraph")
 check(!ReviewEligibility.isEligible(lemma: "成功", kind: "word"), "p3i review rejects chinese word")
+check(LanguageDirection.resolve(detected: "ja", preferredSource: "auto", preferredTarget: "auto").target == "zh", "p3i ja auto to zh")
+check(LanguageDirection.resolve(detected: "fr", preferredSource: "auto", preferredTarget: "ja").target == "ja", "p3i fr fixed ja")
+check(LanguageDirection.resolve(detected: "ko", preferredSource: "auto", preferredTarget: "ko").target == "zh", "p3i same target flips zh")
+check(SpeechService.accentVariantText("color center", lang: "en-GB") == "colour centre", "p3i deepseek uk spelling")
+check(SpeechService.accentVariantText("colour centre", lang: "en-US") == "color center", "p3i deepseek us spelling")
 print(failures == 0 ? "ALL PASS" : "\(failures) FAILURES")
 exit(failures == 0 ? 0 : 1)
