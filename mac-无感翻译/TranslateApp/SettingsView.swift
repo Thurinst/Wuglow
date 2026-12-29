@@ -1313,6 +1313,8 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
 
     @objc private func toggleShowReview() {
         TranslateSettings.shared.showReview = showReviewSwitch.state == .on
+        NotificationCenter.default.post(
+            name: Notification.Name("wuglow.showReviewChanged"), object: nil)
     }
     @objc private func toggleMemoryCollect() {
         let on = memoryCollectSwitch.state == .on
@@ -1393,8 +1395,8 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         deepLCheck.state = s.isEngineEnabled(.deepL) ? .on : .off
         aiCheck.state = s.isEngineEnabled(.openAI) ? .on : .off
         for b in hotkeyButtons { b.updateTitle() }
+        showReviewSwitch.state = TranslateSettings.shared.showReview ? .on : .off
         if let settings = DataLayer.shared.memoryService?.settings {
-            showReviewSwitch.state = TranslateSettings.shared.showReview ? .on : .off
             memoryCollectSwitch.state = settings.collectEnabled ? .on : .off
             memoryRetrievalSwitch.state = settings.retrievalEnabled ? .on : .off
         }

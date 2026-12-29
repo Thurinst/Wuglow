@@ -113,8 +113,10 @@ final class MemoryPanelWindowController: NSWindowController,
         font: DesignSystem.hintFont, color: DesignSystem.mutedText)
     private var advancedStack: NSStackView?
     private var advancedButton: NSButton?
-    private weak var reviewSectionTitleView: NSView?
-    private weak var reviewCardView: NSView?
+    // 强引用：弱引用曾让 refresh 的显隐应用落空（p3j 补 bug）
+    private var reviewSectionTitleView: NSView?
+    private var reviewCardView: NSView?
+    private var dueReviewButton: NSView?
     private var reviewQueue: [ReviewCard] = []
     private var reviewRevealed = false
     private var rows: [TermState] = []
@@ -123,11 +125,18 @@ final class MemoryPanelWindowController: NSWindowController,
     private var rootView: NSView?
     var embeddableContentView: NSView? { rootView }
     func refresh() {
-        // p3i 复习展示总开关默认关：关则整段不展示（记录照常）
-        let showReview = TranslateSettings.shared.showReview
-        reviewSectionTitleView?.isHidden = !showReview
-        reviewCardView?.isHidden = !showReview
+        applyReviewVisibility()
         refreshSettings(); refreshCandidates(); refreshLearning(); runSearch()
+        applyReviewVisibility()
+    }
+    /// p3i/p3j 复习展示总开关默认关：关则复习区、加入复习与到期
+    /// 入口整段不展示（记录照常）。构建、refresh、开关切换都走这里。
+    func applyReviewVisibility() {
+        let show = TranslateSettings.shared.showReview
+        reviewSectionTitleView?.isHidden = !show
+        reviewCardView?.isHidden = !show
+        addReviewButton.isHidden = !show
+        dueReviewButton?.isHidden = !show
     }
     private var selectedTermID: String?
     private var reloadGeneration = 0
@@ -141,6 +150,11 @@ final class MemoryPanelWindowController: NSWindowController,
         profileScroll = ps; profileText = pt
         super.init(window: window)
         buildUI()
+        NotificationCenter.default.addObserver(
+            forName: Notification.Name("wuglow.showReviewChanged"),
+            object: nil, queue: .main) { [weak self] _ in
+            self?.applyReviewVisibility()
+        }
         refreshSettings()
         refreshCandidates()
         refreshLearning()
@@ -252,6 +266,7 @@ final class MemoryPanelWindowController: NSWindowController,
             "难记候选", small: true, target: self, action: #selector(showHard))
         let dueButton = DesignSystem.protoButton(
             "到期复习", small: true, target: self, action: #selector(showDue))
+        dueReviewButton = dueButton
         let quickRow = buttonRow([highButton, hardButton, dueButton])
 
         // 第一步：今日复习
@@ -275,12 +290,9 @@ final class MemoryPanelWindowController: NSWindowController,
         let reviewCard = DesignSystem.card(reviewStack)
         let reviewSectionTitle = stepTitle(
             0, "先想译法，再点「显示译法」，最后标记记得或不记得。")
-        // p3i 复习展示总开关默认关：关则整段不展示（记录照常）
-        let showReview = TranslateSettings.shared.showReview
-        reviewSectionTitle.isHidden = !showReview
-        reviewCard.isHidden = !showReview
         reviewSectionTitleView = reviewSectionTitle
         reviewCardView = reviewCard
+        applyReviewVisibility()
 
         // 第二步：词条列表（截断）+ 详情（换行滚动）
         let columns: [(String, String, CGFloat, CGFloat)] = [
