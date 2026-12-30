@@ -106,6 +106,8 @@ final class MemoryPanelWindowController: NSWindowController,
     private let candidateStatusLabel = DesignSystem.wrappingLabel(
         MemoryFlow.candidateStatusText(status: "none"),
         font: DesignSystem.hintFont, color: DesignSystem.mutedText)
+    private let profileSummaryLabel = DesignSystem.mutedTextLabel(
+        "加载中…")
     private var advancedStack: NSStackView?
     private var advancedButton: NSButton?
     private var rows: [TermState] = []
@@ -554,13 +556,17 @@ final class MemoryPanelWindowController: NSWindowController,
             DesignSystem.mutedTextLabel(
                 "采集与检索开关在下方「更多 / 管理记忆」，设置页亦可调整。"),
         ], spacing: 10))
+        let aiGenButton = DesignSystem.protoButton("用 AI 生成候选译法")
+        aiGenButton.target = self
+        aiGenButton.action = #selector(generateAICandidates)
         let aiCard = DesignSystem.card(DesignSystem.vStack([
             DesignSystem.cardTitle("AI 辅助记忆"),
-            badgeLine(DesignSystem.badge("规划中 · 默认关", planned: true)),
+            badgeLine(DesignSystem.badge("已实现 · 手动触发")),
             DesignSystem.bodyText(
-                "未开启，尚未实现。规划中开启须先看授权说明（服务商、发送数据、"
-                + "是否离机、费用、保存与生效、取消）；关 AI 辅助 ≠ 关 AI 翻译，"
-                + "也 ≠ 关本地记忆。确认前不生效、不影响翻译。"),
+                "点按钮后把高频词条（仅词条本身）发给你配置的 AI 服务商，"
+                + "提议默认译法进入「待你确认」，你确认后才生效；不点不发送。"
+                + "关 AI 辅助 ≠ 关 AI 翻译，也 ≠ 关本地记忆。"),
+            aiGenButton,
         ], spacing: 10))
         let memoryGrid = DesignSystem.grid2(localCard, aiCard)
         // 来源徽标四类严格区分
@@ -593,17 +599,15 @@ final class MemoryPanelWindowController: NSWindowController,
         ], spacing: 10))
         let profileCard = DesignSystem.card(DesignSystem.vStack([
             DesignSystem.cardTitle("系统对你的了解"),
-            badgeLine(DesignSystem.badge("画像规划中", planned: true)),
-            DesignSystem.mutedTextLabel(
-                "画像带置信度与证据数，可逐项关闭；无证据不判定水平、不编造。"
-                + "当前只提供弱信号统计概览，在下方「更多 / 管理记忆」主动查看。"),
+            badgeLine(DesignSystem.badge("真实数据 · 弱信号")),
+            profileSummaryLabel,
         ], spacing: 10))
         let aiSuggestCard = DesignSystem.card(DesignSystem.vStack([
             DesignSystem.cardTitle("待确认 AI 建议"),
-            badgeLine(DesignSystem.badge("规划中 · 未生效", planned: true)),
+            badgeLine(DesignSystem.badge("确认后才生效")),
             DesignSystem.mutedTextLabel(
-                "AI 辅助记忆尚未实现。规划中确认前不生效、不影响翻译；"
-                + "重要画像、术语与偏好变更一律须经你确认，AI 不得直接改写。"),
+                "AI 提议的译法在上方「待你确认」里逐条确认/拒绝；"
+                + "确认前不生效、不影响翻译，AI 不得直接改写记忆。"),
         ], spacing: 10))
         let pendingTitle = DesignSystem.cardTitle("待你确认")
         let stepTitleView = stepTitle(
@@ -709,6 +713,7 @@ final class MemoryPanelWindowController: NSWindowController,
             try? DataLayer.shared.memory?.generateCandidates()
             let pending = DataLayer.shared.memory?.pendingCandidates() ?? []
             let taught = DataLayer.shared.memory?.glossaryList(limit: 5) ?? []
+            let profile = DataLayer.shared.memoryQuery?.profile(windowDays: nil)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.candidates = pending
@@ -726,6 +731,11 @@ final class MemoryPanelWindowController: NSWindowController,
                         + "\(LongTextLayout.truncated($0.translation, limit: 30))"
                         + ($0.domain.isEmpty ? "" : "(\($0.domain))")
                     }.joined(separator: "、")
+                if let profile {
+                    self.profileSummaryLabel.stringValue =
+                        profile.evidenceSummary
+                        + "。推断均为弱信号，不判定水平；无证据不编造。"
+                }
                 self.candidateLabel.stringValue =
                     "待确认候选 \(pending.count) 条。已记住的译法：\(taughtText)"
             }
@@ -737,6 +747,43 @@ final class MemoryPanelWindowController: NSWindowController,
         refreshCandidates()
         if let termID = selectedTermID { loadDetail(termID: termID) }
         runSearch()
+    }
+
+    @objc private func generateAICandidates() {
+        let terms = Array(rows.prefix(20).map(\.lemma).filter { !$0.isEmpty })
+        guard !terms.isEmpty else {
+            setFeedback("暂无词条可生成候选，先翻译一些词。"); return
+        }
+        setFeedback("正在请 AI 提议候选译法…")
+        Task { [weak self] in
+            do {
+                let pairs = try await TranslationService.shared
+                    .suggestMemoryCandidates(terms: terms)
+                var added = 0
+                for (term, tr) in pairs {
+                    let obj: [String: Any] = ["term": term,
+                        "translation": tr, "domain": ""]
+                    if let data = try? JSONSerialization.data(
+                        withJSONObject: obj),
+                       let json = String(data: data, encoding: .utf8),
+                       (try? DataLayer.shared.memory?.addCandidate(
+                           kind: "term_translation", content: json,
+                           confidence: 0.5, sourceEventIDs: [])) != nil {
+                        added += 1
+                    }
+                }
+                await MainActor.run {
+                    self?.setFeedback(added > 0
+                        ? "AI 提议了 \(added) 条候选，在「待你确认」逐条确认后生效。"
+                        : "AI 未给出可用候选，未做任何修改。")
+                    self?.refreshCandidates()
+                }
+            } catch {
+                await MainActor.run {
+                    self?.setFeedback("生成失败：请先在翻译服务配置 AI Key 后重试。")
+                }
+            }
+        }
     }
 
     @objc private func confirmCandidate() {

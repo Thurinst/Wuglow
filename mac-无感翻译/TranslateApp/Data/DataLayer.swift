@@ -155,6 +155,13 @@ final class DataLayer {
 
     /// 生成 .md 记忆层（MEMORY.md/STYLE.md/PROFILE.md）到数据目录，返回路径。
     /// 调用方须在后台队列执行；未就绪返回 nil。
+    /// p3l 双卡查看 MD：直接渲染真实内容（STYLE/MEMORY），不切页。
+    func markdownContent(persona: Bool) -> String? {
+        guard isReady, let exporter = memoryMarkdown else { return nil }
+        let files = exporter.render()
+        return persona ? files.style : files.memory
+    }
+
     func exportMemoryMarkdown() -> [String]? {
         guard isReady, let exporter = memoryMarkdown,
               let directory = dataDirectory else { return nil }

@@ -947,10 +947,10 @@ final class PersonaMemoryPageView: NSView {
         icon.image = NSImage(systemSymbolName: symbol,
                              accessibilityDescription: title)
         icon.symbolConfiguration = NSImage.SymbolConfiguration(
-            pointSize: 34, weight: .semibold)
+            pointSize: 20, weight: .semibold)
         icon.contentTintColor = .white
         icon.translatesAutoresizingMaskIntoConstraints = false
-        let titleLabel = cardLabel(title, size: 21, weight: .bold)
+        let titleLabel = cardLabel(title, size: 16, weight: .bold)
         let stack = NSStackView(views: [icon, titleLabel, subtitle, footer])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -976,8 +976,9 @@ final class PersonaMemoryPageView: NSView {
         fillCard(memoryCard, symbol: "brain.head.profile",
                  title: "记忆", subtitle: memorySubtitle,
                  footer: memoryFooter)
-        personaCard.onClick = { [weak self] in self?.select(persona: true) }
-        memoryCard.onClick = { [weak self] in self?.select(persona: false) }
+        // p3l 点击不切页：查看对应 MD 真实内容（人设 STYLE / 记忆 MEMORY）
+        personaCard.onClick = { [weak self] in self?.showMarkdown(persona: true) }
+        memoryCard.onClick = { [weak self] in self?.showMarkdown(persona: false) }
         let header = NSStackView(views: [personaCard, memoryCard])
         header.orientation = .horizontal
         header.distribution = .fillEqually
@@ -993,7 +994,7 @@ final class PersonaMemoryPageView: NSView {
                 equalTo: leadingAnchor, constant: 30),
             header.trailingAnchor.constraint(
                 equalTo: trailingAnchor, constant: -30),
-            header.heightAnchor.constraint(equalToConstant: 150),
+            header.heightAnchor.constraint(equalToConstant: 96),
             detailContainer.topAnchor.constraint(
                 equalTo: header.bottomAnchor, constant: 8),
             detailContainer.leadingAnchor.constraint(
@@ -1025,6 +1026,63 @@ final class PersonaMemoryPageView: NSView {
         refreshCards()
     }
 
+    private var mdWindow: NSWindow?
+    private func showMarkdown(persona: Bool) {
+        let title = persona ? "人设 · STYLE.md" : "记忆 · MEMORY.md"
+        let content = DataLayer.shared.markdownContent(persona: persona)
+            ?? "记忆服务未就绪，暂无内容。"
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 560),
+                           styleMask: [.titled, .closable, .resizable],
+                           backing: .buffered, defer: false)
+        win.title = title
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        let text = NSTextView()
+        text.isEditable = false
+        text.font = .monospacedSystemFont(ofSize: 12.5, weight: .regular)
+        text.string = content
+        text.textContainerInset = NSSize(width: 16, height: 16)
+        scroll.documentView = text
+        let editBtn = NSButton(title: persona ? "修改人设" : "管理记忆",
+                               target: self, action: #selector(mdEdit))
+        editBtn.tag = persona ? 1 : 0
+        let closeBtn = NSButton(title: "关闭", target: self,
+                                action: #selector(mdClose))
+        let row = NSStackView(views: [editBtn, NSView(), closeBtn])
+        row.orientation = .horizontal
+        row.translatesAutoresizingMaskIntoConstraints = false
+        let root = NSView()
+        root.addSubview(scroll); root.addSubview(row)
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: root.topAnchor),
+            scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: row.topAnchor, constant: -8),
+            row.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 16),
+            row.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -16),
+            row.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -12),
+        ])
+        win.contentView = root
+        mdWindow = win
+        if let parent = window {
+            parent.beginSheet(win) { [weak self] _ in self?.mdWindow = nil }
+        } else {
+            win.center(); win.makeKeyAndOrderFront(nil)
+        }
+    }
+    @objc private func mdClose() {
+        if let win = mdWindow {
+            if let parent = win.sheetParent { parent.endSheet(win) }
+            else { win.close() }
+        }
+        mdWindow = nil
+    }
+    @objc private func mdEdit(_ sender: NSButton) {
+        mdClose()
+        select(persona: sender.tag == 1)
+    }
+
     /// 刷新双卡真实数据：人设取当前 Soul 偏好；记忆程度/更新时间
     /// 取全时记忆画像（词条数/事件数/最近事件时间），无数据如实显示。
     func refreshCards() {
@@ -1033,10 +1091,8 @@ final class PersonaMemoryPageView: NSView {
         personaSubtitle.stringValue = customized
             ? "已设置人设：\(prefs.previewText)"
             : "已设置人设：默认人设（\(prefs.previewText)）"
-        personaFooter.stringValue = showingPersona
-            ? "正在查看人设详情" : "点此查看 / 修改人设"
-        memoryFooter.stringValue = showingPersona
-            ? "点此查看记忆详情" : "正在查看记忆详情"
+        personaFooter.stringValue = "点此查看 STYLE.md"
+        memoryFooter.stringValue = "点此查看 MEMORY.md"
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let profile = DataLayer.shared.memoryQuery?
                 .profile(windowDays: nil)

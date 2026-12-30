@@ -497,6 +497,26 @@ final class TranslationService: @unchecked Sendable {
                 question: question))
     }
 
+    /// AI 辅助记忆候选：基于用户高频词条提议默认译法，
+    /// 只产候选、须用户确认才生效。返回 (term, translation) 列表。
+    func suggestMemoryCandidates(terms: [String]) async throws -> [(String, String)] {
+        guard PopupLogic.aiConfigured(apiKey: TranslateSettings.shared.apiKey) else {
+            throw TranslateError.missingKey
+        }
+        let out = try await openAIChat(
+            system: "你是术语整理助手。给定用户常查的词条，为每个词给出最常用的一种中文译法（英文词）或英文译法（中文词）。每行严格输出：词条 => 译法。不要解释，不要编号，不确定就跳过该词。",
+            user: terms.joined(separator: "\n"))
+        return out.split(separator: "\n").compactMap { line in
+            let parts = line.split(separator: "=", maxSplits: 1)
+            guard parts.count == 2 else { return nil }
+            let term = parts[0].trimmingCharacters(in: .whitespaces)
+            let tr = parts[1].replacingOccurrences(of: ">", with: "")
+                .trimmingCharacters(in: .whitespaces)
+            guard !term.isEmpty, !tr.isEmpty, terms.contains(term) else { return nil }
+            return (term, tr)
+        }
+    }
+
     /// OpenAI 兼容接口的通用 chat 调用（翻译和润色共用）
     private func openAIChat(system: String, user: String) async throws -> String {
         let s = TranslateSettings.shared
