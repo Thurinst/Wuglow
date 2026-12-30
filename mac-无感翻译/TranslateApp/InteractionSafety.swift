@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 /// P0-2026-001 交互安全纯逻辑（无 AppKit 依赖，可单元测试）。
 /// 原则：系统操作权优先于翻译功能。所有高频入口先过闸门再执行，
