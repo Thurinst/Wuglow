@@ -75,9 +75,7 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
     private func surfaceActual(engine: String,
                                fallback: SpeechFallbackReason? = nil) {
         let msg = SpeechRouting.actualEngineMessage(
-            engine: engine,
-            accent: TranslateSettings.shared.englishAccent,
-            fallback: fallback)
+            engine: engine, fallback: fallback)
         DispatchQueue.main.async {
             NotificationCenter.default.post(
                 name: .speechDidUseEngine, object: nil,
@@ -123,17 +121,13 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
     /// A2 单条重新生成：绕缓存重新合成，成功才替换旧音频
     /// （fetch 仅成功时写缓存），失败保留旧音频并明示。
     /// 不记朗读点击、不碰历史/记忆/统计。仅 DeepSeek 路径有意义：
-    /// 英文单词/短语走系统语音无缓存，直接明示无需重生成。
+    /// 选系统音色时无缓存音频，直接明示无需重生成。
     func regenerateAudio(text: String, language: String,
                          completion: @escaping (Bool, String) -> Void) {
         let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let lang = language.hasPrefix("zh") ? "zh" : "en"
         guard !normalized.isEmpty else {
             completion(false, "没有可重新生成的读音"); return
-        }
-        if SpeechRouting.shouldUseSystemVoice(text: normalized, lang: lang) {
-            completion(false, "英文单词/短语用系统语音朗读，无缓存音频需重新生成")
-            return
         }
         let settings = TranslateSettings.shared
         guard settings.speechEngine == "deepseek",
@@ -143,9 +137,8 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
         }
         stop()
         let gen = generation
-        let cacheLang = lang == "en" ? settings.englishAccent.locale : lang
         fetchDeepSeekAudio(text: normalized, voiceID: settings.deepSeekVoice,
-                           lang: cacheLang, allowCache: false) { [weak self] data in
+                           lang: lang, allowCache: false) { [weak self] data in
             guard let self else { return }
             // 已被新朗读 supersede：新音频已成功替换缓存，但不抢播
             if self.generation != gen {
@@ -164,7 +157,6 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
             }
         }
     }
-
     private struct PendingPlayback {
         let utterance: AVSpeechUtterance? // 系统语音才有；DeepSeek 为 nil
         let text: String
@@ -182,88 +174,30 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
         synthesizer.delegate = self
     }
 
-    /// 可选音色列表：按语言前缀（zh/en）过滤系统已安装语音，
-    /// 高品质（premium/enhanced）在前，同品质按名称排序。设置页下拉用。
-    static func availableVoices(languagePrefix: String) -> [AVSpeechSynthesisVoice] {
-        AVSpeechSynthesisVoice.speechVoices()
-            .filter { $0.language.hasPrefix(languagePrefix) }
-            .sorted {
-                if $0.quality.rawValue != $1.quality.rawValue {
-                    return $0.quality.rawValue > $1.quality.rawValue
-                }
-                return $0.name.localizedCompare($1.name) == .orderedAscending
-            }
-    }
-
-    /// p2x 英文音色按口音精确过滤（美式只列 en-US、英式只列 en-GB），
-    /// 排序确定性：品质降序、同品质 identifier 升序，
-    /// 默认音色不随系统默认地区漂移。
-    static func availableEnglishVoices(
-        accent: EnglishAccent) -> [AVSpeechSynthesisVoice] {
-        AVSpeechSynthesisVoice.speechVoices()
-            .filter { accent.matches(voiceLanguage: $0.language) }
-            .sorted {
-                if $0.quality.rawValue != $1.quality.rawValue {
-                    return $0.quality.rawValue > $1.quality.rawValue
-                }
-                return $0.identifier < $1.identifier
-            }
-    }
-
-    /// 音色下拉显示名：名称（语言代码 · 品质），如「婷婷（zh-CN · 增强）」
-    static func voiceDisplayName(_ voice: AVSpeechSynthesisVoice) -> String {
-        let quality: String
-        switch voice.quality {
-        case .premium: quality = " · 优质"
-        case .enhanced: quality = " · 增强"
-        default: quality = ""
-        }
-        return "\(voice.name)（\(voice.language)\(quality)）"
-    }
-
+    /// 系统默认音色（p3k：不再分中英文选音色、不按口音过滤）：
+    /// 中文用系统默认 zh-CN 音色，英文用系统默认 en 音色。
     private func voice(for language: String) -> AVSpeechSynthesisVoice? {
-        // 用户在设置里选的音色优先（中英文分开）；音色被卸载/语言不匹配时回退。
-        // p2x 英文：所选音色必须属于当前口音（en-US/en-GB），
-        // 否则按口音确定性选最优已装音色（品质→identifier），
-        // 无已装音色才回退 AVSpeechSynthesisVoice(language: 口音 locale)。
-        let isChinese = language.hasPrefix("zh")
-        let accent = TranslateSettings.shared.englishAccent
-        let preferredID = isChinese
-            ? TranslateSettings.shared.chineseVoiceID
-            : TranslateSettings.shared.englishVoiceID
-        let cacheKey = language + "|" + (preferredID ?? "")
-            + (isChinese ? "" : "|" + accent.locale)
-        if let cached = voiceCache[cacheKey] { return cached }
-        var resolved: AVSpeechSynthesisVoice?
-        if let id = preferredID,
-           let v = AVSpeechSynthesisVoice(identifier: id),
-           isChinese ? v.language.hasPrefix("zh")
-                     : accent.matches(voiceLanguage: v.language) {
-            resolved = v
-        } else if isChinese {
-            resolved = AVSpeechSynthesisVoice(language: language)
-        } else {
-            resolved = Self.availableEnglishVoices(accent: accent).first
-                ?? AVSpeechSynthesisVoice(language: accent.locale)
-        }
-        if let v = resolved { voiceCache[cacheKey] = v }
+        let key = language.hasPrefix("zh") ? "zh-CN" : "en"
+        if let cached = voiceCache[key] { return cached }
+        let resolved = AVSpeechSynthesisVoice(language: key)
+            ?? AVSpeechSynthesisVoice.speechVoices()
+                .first { $0.language.hasPrefix(key) }
+        if let v = resolved { voiceCache[key] = v }
         return resolved
     }
 
-    /// 设置页试听（系统音色）：用指定音色（nil=系统默认）读一句样例，不记任何统计
-    func previewVoice(identifier: String?, language: String) {
-        let sample = language.hasPrefix("zh")
-            ? "你好，这是中文朗读的音色试听。"
-            : "Hello, this is a preview of the English voice."
+    /// 设置页试听（系统音色）：系统默认音色读一句样例，不记任何统计
+    func previewSystemVoice() {
+        let sample = "你好，这是系统音色试听。Hello, this is a system voice preview."
         let (id, shouldStart) = gate.begin(
-            key: "preview|" + language + "|" + sample,
+            key: "preview|system|" + sample,
             estimatedSeconds: Double(sample.count) * 0.35)
         guard shouldStart else { return }
         let hadSystemUtterance = cancelPlayback()
         currentText = sample // 不设 pending，不计数
         scheduleStart(id: id, afterCancellingSystem: hadSystemUtterance) { [weak self] in
-            self?.speakWithSystemVoice(sample, language: language,
-                                       voiceIdentifier: identifier, gateID: id)
+            self?.speakWithSystemVoice(sample, language: "zh-CN",
+                                       voiceIdentifier: nil, gateID: id)
         }
     }
 
@@ -312,15 +246,12 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
             .trimmingCharacters(in: CharacterSet(charactersIn: " .。!！?？;；,，"))
         let key = "\(lang)|\(keyText)"
         let settings0 = TranslateSettings.shared
-        // p2x 英文单词确定性：单词强制系统语音按所选口音读，
-        // 不走 DeepSeek 生成式合成（无 locale、发音会漂移）；
-        // 长句/中文仍按引擎设置，DeepSeek 靠音频缓存复用同一份。
-        let forceSystem = SpeechRouting.shouldUseSystemVoice(
-            text: normalized, lang: lang)
-        let willDeepSeek = !forceSystem
-            && settings0.speechEngine == "deepseek"
-            && normalized.count <= 2000
-            && !settings0.resolvedDeepSeekTTSKey.isEmpty
+        // p3k 路由：选 DeepSeek 音色全部走 DeepSeek（含英文单词/短语）；
+        // 选系统音色全部系统语音。失败/无 Key/超长回退系统并明示。
+        let willDeepSeek = SpeechRouting.useDeepSeek(
+            selection: settings0.voiceSelection,
+            hasKey: !settings0.resolvedDeepSeekTTSKey.isEmpty,
+            textCount: normalized.count)
         let (id, shouldStart) = gate.begin(
             key: key,
             estimatedSeconds: Double(normalized.count) * 0.35
@@ -343,18 +274,16 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
                 entry: entry, lang: lang)
         }
         let settings = TranslateSettings.shared
-        // 超长文本不走 DeepSeek（接口上限 10000 计费字符且按字收费、延迟大），直接系统语音
-        let useDeepSeek = !forceSystem
-            && settings.speechEngine == "deepseek"
-            && normalized.count <= 2000
-            && !settings.resolvedDeepSeekTTSKey.isEmpty
-        // 缓存键语言带口音 locale：切口音不复用另一口音请求过的音频
-        let cacheLang = lang == "en" ? settings.englishAccent.locale : lang
-        // p2z：选了 DeepSeek 却因无 Key/超长走系统语音 = 回退，须明示；
-        // 单词强制系统语音是既定路线（设置页已说明），不发提示
+        // 超长文本不走 DeepSeek（按字收费、延迟大），直接系统语音并明示
+        let useDeepSeek = SpeechRouting.useDeepSeek(
+            selection: settings.voiceSelection,
+            hasKey: !settings.resolvedDeepSeekTTSKey.isEmpty,
+            textCount: normalized.count)
+        // 缓存键语言只用 en/zh（p3k 去口音；旧 locale 缓存自然失效）
+        let cacheLang = lang
+        // 选了 DeepSeek 却因无 Key/超长走系统语音 = 回退，须明示
         let upfrontFallback = SpeechFallback.reason(
-            engineIsDeepSeek: settings.speechEngine == "deepseek",
-            forceSystemWord: forceSystem,
+            engineIsDeepSeek: settings.voiceSelection.isDeepSeek,
             hasKey: !settings.resolvedDeepSeekTTSKey.isEmpty,
             textCount: normalized.count)
         let gen = generation
@@ -462,10 +391,8 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
                                       gateID: Int = 0,
                                       fallbackReason: SpeechFallbackReason? = nil) {
         let utter = AVSpeechUtterance(string: text)
-        // 固定语言地区/速率/音调/音量：调用方传 en/zh 简写时不让
-        // 系统按当前默认地区漂移，同文本每次同一发音参数
-        let canonical = language.hasPrefix("zh") ? "zh-CN"
-            : TranslateSettings.shared.englishAccent.locale
+        // 固定速率/音调/音量；音色用系统默认（中文 zh-CN / 英文 en）
+        let canonical = language.hasPrefix("zh") ? "zh-CN" : "en"
         if let id = voiceIdentifier, let v = AVSpeechSynthesisVoice(identifier: id) {
             utter.voice = v
         } else {
@@ -532,7 +459,7 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
         req.httpMethod = "POST"
         req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let body: [String: Any] = ["text": Self.accentVariantText(text, lang: lang),
+        let body: [String: Any] = ["text": text,
                                    "voice_id": voiceID == "tide" ? "tide" : "stella",
                                    "format": "wav"]
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
@@ -583,12 +510,6 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
         }
     }
 
-    /// p3i DeepSeek 无口音参数的可用办法：按口音转换英美拼写变体
-    /// （colour/color 等）再合成，缓存键已含口音 locale 分开存；
-    /// 效果弱于本地音色，设置页明示。词/短语仍走本地保证区别。
-    static func accentVariantText(_ text: String, lang: String) -> String {
-        AccentVariantText.convert(text, lang: lang)
-    }
     /// 播放 DeepSeek 返回的 WAV；解码/播放失败返回 false 由调用方回退系统语音
     private func playAudio(_ data: Data) -> Bool {
         do {
@@ -617,7 +538,7 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
     func prewarm() {
         guard !didPrewarm else { return }
         didPrewarm = true
-        _ = voice(for: TranslateSettings.shared.englishAccent.locale)
+        _ = voice(for: "en")
         _ = voice(for: "zh-CN")
         // p2n：不再入队静音 utterance 预热——队列里留着 utterance 会与
         // 第一次真实朗读的 stop/入队竞态；只预解析音色对象

@@ -117,6 +117,12 @@ final class MemoryPanelWindowController: NSWindowController,
     private var reviewSectionTitleView: NSView?
     private var reviewCardView: NSView?
     private var dueReviewButton: NSView?
+    // p3k 整段移出布局所需的父 stack 与文案引用
+    private var pageStackView: NSStackView?
+    private var detailStackView: NSStackView?
+    private var dueRowStackView: NSStackView?
+    private var step2TitleView: NSView?
+    private var filterTitleLabel: NSTextField?
     private var reviewQueue: [ReviewCard] = []
     private var reviewRevealed = false
     private var rows: [TermState] = []
@@ -129,14 +135,102 @@ final class MemoryPanelWindowController: NSWindowController,
         refreshSettings(); refreshCandidates(); refreshLearning(); runSearch()
         applyReviewVisibility()
     }
-    /// p3i/p3j 复习展示总开关默认关：关则复习区、加入复习与到期
-    /// 入口整段不展示（记录照常）。构建、refresh、开关切换都走这里。
+    /// p3k 复习展示总开关默认关：关则复习区整框不占位、加入/到期
+    /// 入口一并隐藏（记录照常）。构建完成、refresh、开关切换都走
+    /// 这里。p3j 只设 isHidden：复习标题/卡片带着 width==stack 与
+    /// defaultHigh 竖向抗压缩约束留在 stack 里，且反馈行/第二步
+    /// 标题文案常驻提及今日复习，真机仍能看到复习框；p3k 改为把
+    /// 整段从父 stack 移出（removeArrangedSubview + removeFromSuperview），
+    /// 开时按原位插回，不靠隐藏折叠的单点行为。
     func applyReviewVisibility() {
-        let show = TranslateSettings.shared.showReview
+        let elements = ReviewVisibility.elements(
+            stored: TranslateSettings.shared.showReview)
+        let show = elements.reviewSection
+        if let stack = pageStackView,
+           let title = reviewSectionTitleView,
+           let card = reviewCardView {
+            if show {
+                let base = (stack.arrangedSubviews
+                    .firstIndex(of: feedbackLabel) ?? 0) + 1
+                insertArranged(title, into: stack, at: base)
+                insertArranged(card, into: stack, at: base + 1)
+            } else {
+                removeArranged(card, from: stack)
+                removeArranged(title, from: stack)
+            }
+        }
         reviewSectionTitleView?.isHidden = !show
         reviewCardView?.isHidden = !show
-        addReviewButton.isHidden = !show
-        dueReviewButton?.isHidden = !show
+        if let detail = detailStackView {
+            if elements.addReviewEntry {
+                insertArranged(addReviewButton, into: detail,
+                               at: detail.arrangedSubviews.count)
+            } else {
+                removeArranged(addReviewButton, from: detail)
+            }
+        }
+        addReviewButton.isHidden = !elements.addReviewEntry
+        if let row = dueRowStackView, let due = dueReviewButton {
+            if elements.dueReviewEntry {
+                insertArranged(due, into: row,
+                               at: row.arrangedSubviews.count,
+                               fullWidth: false)
+            } else {
+                removeArranged(due, from: row)
+            }
+            row.isHidden = !elements.dueReviewEntry
+        }
+        dueReviewButton?.isHidden = !elements.dueReviewEntry
+        // 文案随开关变：关时页面不再提今日复习
+        if !show, feedbackLabel.stringValue.contains("今日复习") {
+            feedbackLabel.stringValue =
+                "点一个词条，下方详情会显示原文、译法和朗读。"
+        } else if show,
+                  feedbackLabel.stringValue
+                    == "点一个词条，下方详情会显示原文、译法和朗读。" {
+            feedbackLabel.stringValue =
+                "先看第一步今日复习；没有到期词时，在第二步点一个词条，再加入今日复习。"
+        }
+        if let step2 = step2TitleView,
+           step2.subviews.count >= 2,
+           let titleLabel = step2.subviews[0] as? NSTextField,
+           let hintLabel = step2.subviews[1] as? NSTextField {
+            titleLabel.stringValue = show
+                ? MemoryFlow.steps[1] : "选词条看详情"
+            hintLabel.stringValue = show
+                ? "搜索或点一行词条，下方详情会显示原文、译法和朗读；再点「加入今日复习」。"
+                : "搜索或点一行词条，下方详情会显示原文、译法和朗读。"
+        }
+        filterTitleLabel?.stringValue = show
+            ? "筛选与快捷查看（高发词 / 难记候选 / 到期复习）"
+            : "筛选与快捷查看（高发词 / 难记候选）"
+    }
+
+    private func removeArranged(_ view: NSView, from stack: NSStackView) {
+        if stack.arrangedSubviews.contains(view) {
+            stack.removeArrangedSubview(view)
+        }
+        view.removeFromSuperview()
+    }
+
+    private func insertArranged(_ view: NSView, into stack: NSStackView,
+                                at index: Int, fullWidth: Bool = true) {
+        if !stack.arrangedSubviews.contains(view) {
+            stack.insertArrangedSubview(
+                view, at: min(max(index, 0), stack.arrangedSubviews.count))
+        }
+        view.isHidden = false
+        if fullWidth {
+            let hasWidth = (stack.constraints + view.constraints).contains {
+                $0.firstItem === view && $0.firstAttribute == .width
+                    && $0.secondItem === stack
+                    && $0.secondAttribute == .width
+            }
+            if !hasWidth {
+                view.widthAnchor.constraint(
+                    equalTo: stack.widthAnchor).isActive = true
+            }
+        }
     }
     private var selectedTermID: String?
     private var reloadGeneration = 0
@@ -268,6 +362,7 @@ final class MemoryPanelWindowController: NSWindowController,
             "到期复习", small: true, target: self, action: #selector(showDue))
         dueReviewButton = dueButton
         let quickRow = buttonRow([highButton, hardButton, dueButton])
+        dueRowStackView = dueButton.superview as? NSStackView
 
         // 第一步：今日复习
         revealReviewButton.target = self
@@ -410,6 +505,7 @@ final class MemoryPanelWindowController: NSWindowController,
         detailStack.alignment = .leading
         detailStack.spacing = DesignSystem.space8
         detailStack.translatesAutoresizingMaskIntoConstraints = false
+        detailStackView = detailStack
         let detailCard = DesignSystem.card(detailStack)
 
         // 候选确认收进「更多/管理记忆」，主页面不平铺
@@ -495,6 +591,7 @@ final class MemoryPanelWindowController: NSWindowController,
         let filterTitle = DesignSystem.wrappingLabel(
             "筛选与快捷查看（高发词 / 难记候选 / 到期复习）",
             font: DesignSystem.hintFont, color: DesignSystem.mutedText)
+        filterTitleLabel = filterTitle
         let candidateTitle = DesignSystem.wrappingLabel(
             "确认系统提议的译法", font: DesignSystem.hintFont,
             color: DesignSystem.mutedText)
@@ -644,13 +741,16 @@ final class MemoryPanelWindowController: NSWindowController,
                 + "重要画像、术语与偏好变更一律须经你确认，AI 不得直接改写。"),
         ], spacing: 10))
         let pendingTitle = DesignSystem.cardTitle("待你确认")
+        let step2Title = stepTitle(
+            1, "搜索或点一行词条，下方详情会显示原文、译法和朗读；再点「加入今日复习」。")
+        step2TitleView = step2Title
         let stack = NSStackView(views: [
             pageTitle, pageHint, layersCard, memoryGrid, sourceCard,
             profileCard, pendingTitle,
             feedbackLabel,
             reviewSectionTitle,
             reviewCard,
-            stepTitle(1, "搜索或点一行词条，下方详情会显示原文、译法和朗读；再点「加入今日复习」。"),
+            step2Title, 
             searchRow, tableCard, detailCard, // 列表先于详情，首屏可见
             candidateTitle, candidateCard, aiSuggestCard, exportRow,
             advButton, advanced, bottomSpacer,
@@ -659,6 +759,7 @@ final class MemoryPanelWindowController: NSWindowController,
         stack.alignment = .leading
         stack.spacing = DesignSystem.space12
         stack.translatesAutoresizingMaskIntoConstraints = false
+        pageStackView = stack
 
         DesignSystem.configureScrollView(pageScroll, bottomInset: 36)
         pageScroll.drawsBackground = false
@@ -720,6 +821,9 @@ final class MemoryPanelWindowController: NSWindowController,
         tableCard.setContentCompressionResistancePriority(.required, for: .vertical)
         updateDetailButtons()
         rootView = container
+        // p3k 构建完成后再应用一次：整段移出需要父 stack 已就位
+        // （此前 apply 在 stack 创建前调用，移出无从谈起）
+        applyReviewVisibility()
         // A1 记忆页实际引擎接收端：朗读/回退明示到反馈行，成功覆盖旧提示
         NotificationCenter.default.addObserver(
             forName: .speechDidUseEngine, object: nil, queue: .main

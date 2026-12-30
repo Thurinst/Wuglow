@@ -75,17 +75,9 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private let recordHistoryCheck = DesignSystem.ProtoSwitch()
     private let clipboardWatchCheck = DesignSystem.ProtoSwitch()
     private let autoSpeakCheck = DesignSystem.ProtoSwitch()
-    // 朗读音色：中英文分开选，第一项「系统默认」（identifier=nil），其余与 popup 顺序一一对应
-    private let chineseVoicePopup = DesignSystem.ProtoPopUpButton()
-    private let englishVoicePopup = DesignSystem.ProtoPopUpButton()
-    // p2x 英文发音口音：美式 en-US（默认）/ 英式 en-GB
-    private let englishAccentPopup = DesignSystem.ProtoPopUpButton()
-    private var appliedAccent: EnglishAccent = .american
-    private var chineseVoiceIDs: [String?] = [nil]
-    private var englishVoiceIDs: [String?] = [nil]
-    // 朗读引擎：系统语音 / DeepSeek 官方 TTS（stella 女声 / tide 男声）
-    private let speechEnginePopup = DesignSystem.ProtoPopUpButton()
-    private let deepSeekVoicePopup = DesignSystem.ProtoPopUpButton()
+    // p3k 音色选择单一下拉：系统音色 / DeepSeek 海星 stella /
+    // 暗潮 tide / 贝壳 / 白浪（后两项官方 API 未开放，禁用不可选）
+    private let voiceSelectionPopup = DesignSystem.ProtoPopUpButton()
     private let deepSeekKeyField = NSSecureTextField(string: "")
     private let showOriginalCheck = DesignSystem.ProtoSwitch()
     private let popupExplainCheck = DesignSystem.ProtoSwitch()
@@ -123,8 +115,8 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private let revealSecretsBtn = DesignSystem.protoButton(
         "显示/编辑已保存的 Key（需钥匙串授权）", small: true)
     private let secretStatusLabel = NSTextField(labelWithString: "")
-    // 朗读动态行（§4.9）：没添加 DeepSeek Key 时整行不出现
-    private var speechEngineRow: NSView?
+    // p3k 音色选择行（常驻；无 Key 时 DeepSeek 项禁用标注）
+    private var voiceSelectionRow: NSView?
     // p2z TTS 缓存失效入口 + 回退明示状态行
     private let ttsCacheLabel = DesignSystem.mutedTextLabel("")
     private let backupStatusLabel = DesignSystem.mutedTextLabel("")
@@ -137,7 +129,6 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private let cloudStatusLabel = DesignSystem.mutedTextLabel("")
     private var cloudBusy = false
     private let speechStatusLabel = DesignSystem.mutedTextLabel("")
-    private var deepSeekVoiceRow: NSView?
     private var deepSeekHintLabel: NSTextField?
     /// 嵌入侧边栏壳时取内容视图（独立窗口仍可用）
     var embeddableContentView: NSView? { rootView }
@@ -308,27 +299,6 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             DesignSystem.cardStack(head: headRow, views: views))
     }
 
-    /// 英文音色下拉按口音精确过滤（美式只列 en-US、英式只列 en-GB）；
-    /// 切口音后原音色不属于新口音则回落「系统默认（该口音）」。
-    private func refillEnglishVoicePopup(accent: EnglishAccent,
-                                         selecting preferred: String?) {
-        englishVoicePopup.removeAllItems()
-        englishVoicePopup.addItem(
-            withTitle: "系统默认（\(accent.displayName)）")
-        var ids: [String?] = [nil]
-        for voice in SpeechService.availableEnglishVoices(accent: accent) {
-            englishVoicePopup.addItem(
-                withTitle: SpeechService.voiceDisplayName(voice))
-            ids.append(voice.identifier)
-        }
-        englishVoiceIDs = ids
-        englishVoicePopup.target = self
-        englishVoicePopup.action = #selector(saveAll)
-        DesignSystem.flexibleWidth(englishVoicePopup, preferred: 300)
-        englishVoicePopup.selectItem(
-            at: ids.firstIndex(of: preferred) ?? 0)
-    }
-
     private func buildUI() {
         guard let content = window?.contentView else { return }
 
@@ -358,46 +328,13 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         aiAssistSwitch.isEnabled = false
         aiAssistSwitch.state = .off
 
-        func fillVoicePopup(_ popup: DesignSystem.ProtoPopUpButton, prefix: String) -> [String?] {
-            popup.removeAllItems()
-            popup.addItem(withTitle: "系统默认")
-            var ids: [String?] = [nil]
-            for voice in SpeechService.availableVoices(languagePrefix: prefix) {
-                popup.addItem(withTitle: SpeechService.voiceDisplayName(voice))
-                ids.append(voice.identifier)
-            }
-            popup.target = self
-            popup.action = #selector(saveAll)
-            DesignSystem.flexibleWidth(popup, preferred: 300)
-            return ids
-        }
-        chineseVoiceIDs = fillVoicePopup(chineseVoicePopup, prefix: "zh")
-        englishAccentPopup.addItems(
-            withTitles: EnglishAccent.allCases.map(\.displayName))
-        englishAccentPopup.target = self
-        englishAccentPopup.action = #selector(saveAll)
-        DesignSystem.flexibleWidth(englishAccentPopup, preferred: 220)
-        appliedAccent = TranslateSettings.shared.englishAccent
-        refillEnglishVoicePopup(accent: appliedAccent,
-                                selecting: TranslateSettings.shared.englishVoiceID)
-        let chinesePreviewBtn = DesignSystem.protoButton(
+        voiceSelectionPopup.target = self
+        voiceSelectionPopup.action = #selector(saveAll)
+        DesignSystem.flexibleWidth(voiceSelectionPopup, preferred: 340)
+        refreshVoiceSelectionPopup()
+        let voicePreviewBtn = DesignSystem.protoButton(
             "试听", small: true, target: self,
-            action: #selector(previewChineseVoice))
-        let englishPreviewBtn = DesignSystem.protoButton(
-            "试听", small: true, target: self,
-            action: #selector(previewEnglishVoice))
-        speechEnginePopup.addItems(
-            withTitles: ["系统语音（离线免费）", "DeepSeek 语音（联网收费）"])
-        speechEnginePopup.target = self
-        speechEnginePopup.action = #selector(saveAll)
-        DesignSystem.flexibleWidth(speechEnginePopup, preferred: 300)
-        deepSeekVoicePopup.addItems(withTitles: ["stella（女声）", "tide（男声）"])
-        deepSeekVoicePopup.target = self
-        deepSeekVoicePopup.action = #selector(saveAll)
-        DesignSystem.flexibleWidth(deepSeekVoicePopup, preferred: 300)
-        let deepSeekPreviewBtn = DesignSystem.protoButton(
-            "试听", small: true, target: self,
-            action: #selector(previewDeepSeekVoice))
+            action: #selector(previewSelectedVoice))
         DesignSystem.flexibleWidth(deepSeekKeyField, preferred: 300)
         // 原型朗读行：标题+说明左、控件组固定右列顶对齐
         func controlGroup(_ views: [NSView]) -> NSStackView {
@@ -413,21 +350,16 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             g.translatesAutoresizingMaskIntoConstraints = false
             return g
         }
-        speechEngineRow = setRow(
-            "朗读引擎",
-            "当前仅系统语音（离线免费）。添加 DeepSeek Key 后，这里才会出现 "
-            + "DeepSeek（联网收费，失败自动回退系统语音）",
-            controlGroup([speechEnginePopup]))
-        deepSeekVoiceRow = setRow(
-            "DeepSeek 音色",
-            "已添加 DeepSeek Key 后才出现：stella 女声 / tide 男声，"
-            + "中英文通用，联网收费。DeepSeek 接口没有美式/英式"
-            + "（locale）参数，下方口音设置对它不生效；英文单词"
-            + "为保证发音确定，始终用系统语音按所选口音朗读，"
-            + "长句用 DeepSeek 时复用缓存音频、每次同一份。",
-            controlGroup([deepSeekVoicePopup, deepSeekPreviewBtn]))
+        voiceSelectionRow = setRow(
+            "音色选择",
+            "系统音色离线免费；DeepSeek 海星 stella（女声）/ 暗潮 tide"
+            + "（男声）联网收费，中英文全部走所选音色，失败或无 Key "
+            + "自动回退系统语音并明示。贝壳、白浪为 DeepSeek App 内"
+            + "音色，官方 API 未开放，不可选。未添加 DeepSeek Key 时 "
+            + "DeepSeek 项禁用，先在翻译服务里添加 Key。",
+            controlGroup([voiceSelectionPopup, voicePreviewBtn]))
         deepSeekHintLabel = hint(
-            "DeepSeek 语音为官方 TTS（stella 女声 / tide 男声，中英文共用），"
+            "DeepSeek 语音为官方 TTS（海星 stella 女声 / 暗潮 tide 男声，中英文共用），"
             + "联网按字符收费，朗读文本会发送给 DeepSeek。Key 可留空：AI 接口本身"
             + "是 DeepSeek 时自动复用 AI Key；单独填写则优先用这里的（存 Keychain）。"
             + "无 Key 或请求失败时自动回退系统语音。")
@@ -542,12 +474,10 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             ]),
             settingsCard("翻译服务（API）", [
                 row("DeepSeek Key：", deepSeekKeyField),
-                hint("未添加 Key：下方朗读只显示系统语音，不出现 DeepSeek "
-                     + "引擎与音色。规则：朗读引擎与音色按已添加的 API 动态"
-                     + "出现。没添加的 API 不显示、不占位、不灰置；以后接入"
-                     + "其他支持语音的 API，添加其 Key 后自动出现对应引擎与"
-                     + "音色，无需改设置页结构。正式版以 Keychain 中是否存在"
-                     + "该 API 的 Key（或 AI 接口地址为该服务商时复用 AI Key）为准。"),
+                hint("未添加 Key：朗读「音色选择」中 DeepSeek 海星/暗潮"
+                     + "两项禁用并标注需先添加 Key；添加后自动可用。"
+                     + "以 Keychain 中是否存在该 API 的 Key（或 AI 接口"
+                     + "地址为该服务商时复用 AI Key）为准。"),
                 deepSeekHintLabel!,
                 row("主翻译引擎：", enginePopup),
                 hint("主引擎的结果显示在悬浮窗最上方；其他已填 Key 的引擎会并行"
@@ -572,20 +502,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
                      + "不变，输入新值才替换；点上方按钮才会向钥匙串请求读取。"),
             ]),
             settingsCard("朗读", [
-                speechEngineRow!,
-                setRow("英文发音",
-                       "默认美式（en-US），可改英式（en-GB）。路由规则："
-                       + "英文单词与 2~3 词短语始终按此口音用系统语音"
-                       + "（发音确定）；英文长句选 DeepSeek 时按口音转换"
-                       + "英美拼写变体再合成并分口音缓存（官方无口音参数，"
-                       + "区别弱于本地音色）。弹窗显示实际引擎与口音。",
-                       controlGroup([englishAccentPopup])),
-                setRow("系统音色（中文 / 英文）",
-                       "中英文分开选，可试听；英文只列所选口音音色。"
-                       + "更多音色在 系统设置 → 辅助功能 → 朗读内容 下载",
-                       controlGroup([chineseVoicePopup, chinesePreviewBtn,
-                                     englishVoicePopup, englishPreviewBtn])),
-                deepSeekVoiceRow!,
+                voiceSelectionRow!,
                 setRow("翻译完成后自动朗读译文",
                        "自动朗读单独统计，不冒充手动点击", autoSpeakCheck),
                 setRow("DeepSeek 音频缓存",
@@ -1349,7 +1266,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         case .general: return "开机自启与状态栏显示。其余设置在左导航「设置」分组下分开。"
         case .selection: return "划词触发方式、弹窗呈现与历史记录，改完立即生效。"
         case .translation: return "翻译引擎、Key、接口地址与目标语言；改完点右下按钮保存。"
-        case .speech: return "朗读引擎、美式/英式发音与音色，改完立即生效。"
+        case .speech: return "朗读音色选择与自动朗读，改完立即生效。"
         case .memory: return "本地记忆开关与隐私边界，彼此独立，关采集不等于不发送。"
         case .data: return "完整备份导出、导入恢复与回滚点，不登录也能用。"
         case .account: return "可选的邮箱账户与云同步；未配置服务器不发送任何数据。"
@@ -1378,19 +1295,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         showOriginalCheck.state = s.showOriginal ? .on : .off
         popupExplainCheck.state = s.popupShowExplanation ? .on : .off
         clipboardCheck.state = (UserDefaults.standard.object(forKey: "clipboardFallback") as? Bool ?? true) ? .on : .off
-        // 所选音色已卸载时下拉回落「系统默认」显示（偏好值保留，朗读时自动回退）
-        chineseVoicePopup.selectItem(at: chineseVoiceIDs.firstIndex(of: s.chineseVoiceID) ?? 0)
-        englishAccentPopup.selectItem(
-            at: EnglishAccent.allCases.firstIndex(of: s.englishAccent) ?? 0)
-        if appliedAccent != s.englishAccent {
-            appliedAccent = s.englishAccent
-            refillEnglishVoicePopup(accent: s.englishAccent,
-                                    selecting: s.englishVoiceID)
-        } else {
-            englishVoicePopup.selectItem(at: englishVoiceIDs.firstIndex(of: s.englishVoiceID) ?? 0)
-        }
-        speechEnginePopup.selectItem(at: s.speechEngine == "deepseek" ? 1 : 0)
-        deepSeekVoicePopup.selectItem(at: s.deepSeekVoice == "tide" ? 1 : 0)
+        refreshVoiceSelectionPopup()
         googleCheck.state = s.isEngineEnabled(.googleFree) ? .on : .off
         deepLCheck.state = s.isEngineEnabled(.deepL) ? .on : .off
         aiCheck.state = s.isEngineEnabled(.openAI) ? .on : .off
@@ -1401,11 +1306,6 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             memoryRetrievalSwitch.state = settings.retrievalEnabled ? .on : .off
         }
         updateFieldVisibility()
-        // p3i 本地口音有效性明示：已装音色数为 0 时英式不会有区别，须下载
-        let usCount = SpeechService.availableEnglishVoices(accent: .american).count
-        let gbCount = SpeechService.availableEnglishVoices(accent: .british).count
-        speechStatusLabel.stringValue = "本地音色：美式 en-US 已装 \(usCount) 个 · 英式 en-GB 已装 \(gbCount) 个"
-            + (gbCount == 0 ? "（英式未装音色，美英听不出区别：系统设置→辅助功能→朗读内容下载英式音色）" : "")
         refreshTTSCacheLabel()
         refreshCloudStatus()
         if let last = UserDefaults.standard.object(
@@ -1423,40 +1323,33 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         apiKeyField.isEnabled = aiCheck.state == .on
         modelField.isEnabled = aiCheck.state == .on
         deepLKeyField.isEnabled = deepLCheck.state == .on
-        // §4.9 动态语音：没添加 DeepSeek Key（专用或 AI 复用）时，
-        // 朗读引擎与 DeepSeek 音色整行不出现、不占位；
-        // 添加后自动出现；移除正在用的 Key 自动回退系统语音。
-        // 只看非机密已配置标记，不为显示状态读钥匙串
-        let providers = SpeechEngineAvailability.availableProviders(
-            resolvedDeepSeekKey: TranslateSettings.shared
-                .hasDeepSeekTTSKeyConfigured ? "configured" : "")
-        let hasDeepSeek = providers.contains(.deepseek)
-        // 原型：朗读引擎行常驻（无 Key 时只有系统语音一项），
-        // DeepSeek 音色行添加 Key 后才出现
-        speechEngineRow?.isHidden = false
-        deepSeekVoiceRow?.isHidden = !hasDeepSeek
+        // p3k 音色选择：无 DeepSeek Key 时海星/暗潮禁用标注，
+        // 贝壳/白浪官方 API 未开放恒禁用；已选 DeepSeek 但 Key 被
+        // 移除时保留选中显示（禁用项），朗读回退系统并明示，
+        // 不静默改掉用户偏好。
+        refreshVoiceSelectionPopup()
         deepSeekHintLabel?.isHidden = false
-        let titles = hasDeepSeek
-            ? providers.map(\.displayName) : ["系统语音"]
-        if speechEnginePopup.itemTitles != titles {
-            let selected = TranslateSettings.shared.speechEngine
-            speechEnginePopup.removeAllItems()
-            speechEnginePopup.addItems(withTitles: titles)
-            speechEnginePopup.selectItem(
-                at: hasDeepSeek && selected == "deepseek" ? 1 : 0)
-        }
-        if !hasDeepSeek && TranslateSettings.shared.speechEngine == "deepseek" {
-            TranslateSettings.shared.speechEngine = "system"
-            speechEnginePopup.selectItem(at: 0)
-        }
-        let useDeepSeek = hasDeepSeek
-            && speechEnginePopup.indexOfSelectedItem == 1
-        chineseVoicePopup.isEnabled = !useDeepSeek
-        // 英文单词走系统语音，DeepSeek 引擎下口音/英文音色仍生效
-        englishVoicePopup.isEnabled = true
-        englishAccentPopup.isEnabled = true
-        deepSeekVoicePopup.isEnabled = useDeepSeek
         deepSeekKeyField.isEnabled = true
+    }
+
+    /// 重填音色选择下拉（标题+禁用态随 Key 有无变），选中项按已存
+    /// 偏好回填；只看非机密已配置标记，不为显示状态读钥匙串。
+    private func refreshVoiceSelectionPopup() {
+        let hasKey = TranslateSettings.shared.hasDeepSeekVoiceKey
+        let items = VoiceSelection.allCases.map {
+            (title: $0.title(hasDeepSeekKey: hasKey),
+             enabled: $0.isSelectable(hasDeepSeekKey: hasKey))
+        }
+        if voiceSelectionPopup.itemTitles != items.map(\.title) {
+            voiceSelectionPopup.setItems(items)
+        } else {
+            for (i, item) in items.enumerated() {
+                voiceSelectionPopup.setItemEnabled(item.enabled, at: i)
+            }
+        }
+        let selected = TranslateSettings.shared.voiceSelection
+        voiceSelectionPopup.selectItem(
+            at: VoiceSelection.allCases.firstIndex(of: selected) ?? 0)
     }
 
     @objc private func engineChanged() { updateFieldVisibility(); saveAll() }
@@ -1470,21 +1363,16 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
 
     @objc private func checkForUpdates() { AppUpdater.shared.checkForUpdates() }
 
-    @objc private func previewChineseVoice() {
+    /// 试听按当前音色选择播放：系统音色走系统默认音色，
+    /// DeepSeek 音色走官方 TTS（失败回退系统试听并明示）。
+    @objc private func previewSelectedVoice() {
         saveAll()
-        SpeechService.shared.previewVoice(identifier: TranslateSettings.shared.chineseVoiceID,
-                                          language: "zh-CN")
-    }
-
-    @objc private func previewEnglishVoice() {
-        saveAll()
-        SpeechService.shared.previewVoice(identifier: TranslateSettings.shared.englishVoiceID,
-                                          language: TranslateSettings.shared.englishAccent.locale)
-    }
-
-    @objc private func previewDeepSeekVoice() {
-        saveAll()
-        SpeechService.shared.previewDeepSeekVoice(TranslateSettings.shared.deepSeekVoice)
+        let selection = TranslateSettings.shared.voiceSelection
+        if let voiceID = selection.deepSeekVoiceID {
+            SpeechService.shared.previewDeepSeekVoice(voiceID)
+        } else {
+            SpeechService.shared.previewSystemVoice()
+        }
     }
 
     @objc private func saveAll() {
@@ -1528,25 +1416,16 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         s.recordSelectionHistory = recordHistoryCheck.state == .on
         s.clipboardWatch = clipboardWatchCheck.state == .on
         s.autoSpeak = autoSpeakCheck.state == .on
-        let accentIdx = englishAccentPopup.indexOfSelectedItem
-        if EnglishAccent.allCases.indices.contains(accentIdx) {
-            s.englishAccent = EnglishAccent.allCases[accentIdx]
+        let voiceIdx = voiceSelectionPopup.indexOfSelectedItem
+        if VoiceSelection.allCases.indices.contains(voiceIdx) {
+            let selection = VoiceSelection.allCases[voiceIdx]
+            // 未开放音色（贝壳/白浪）禁用不可选，写入层再挡一次；
+            // 无 Key 时已选 DeepSeek 项保留偏好不被其他控件的
+            // saveAll 静默改掉（朗读回退系统并明示）。
+            if selection == .system || selection.deepSeekVoiceID != nil {
+                s.voiceSelection = selection
+            }
         }
-        if appliedAccent != s.englishAccent {
-            // 切口音：先按新口音重填英文音色（原音色不匹配回落系统默认），
-            // 再读选中值，避免把旧口音音色存回去
-            appliedAccent = s.englishAccent
-            refillEnglishVoicePopup(accent: s.englishAccent,
-                                    selecting: s.englishVoiceID)
-        }
-        let zhIdx = chineseVoicePopup.indexOfSelectedItem
-        if chineseVoiceIDs.indices.contains(zhIdx) { s.chineseVoiceID = chineseVoiceIDs[zhIdx] }
-        let enIdx = englishVoicePopup.indexOfSelectedItem
-        if englishVoiceIDs.indices.contains(enIdx) { s.englishVoiceID = englishVoiceIDs[enIdx] }
-        s.speechEngine = (speechEnginePopup.numberOfItems > 1
-            && speechEnginePopup.indexOfSelectedItem == 1)
-            ? "deepseek" : "system"
-        s.deepSeekVoice = deepSeekVoicePopup.indexOfSelectedItem == 1 ? "tide" : "stella"
         s.showOriginal = showOriginalCheck.state == .on
         s.popupShowExplanation = popupExplainCheck.state == .on
         s.setEngineEnabled(googleCheck.state == .on, for: .googleFree)

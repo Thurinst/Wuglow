@@ -1334,18 +1334,45 @@ do {
     check(DeleteConfirmation.message(for: "清空全部记忆").contains("全部记忆"),
           "ui memory clear confirmation is specific")
 
-    check(SpeechEngineAvailability.availableProviders(
-        resolvedDeepSeekKey: "") == [.system],
-        "ui speech no key hides deepseek")
-    check(SpeechEngineAvailability.availableProviders(
-        resolvedDeepSeekKey: "k") == [.system, .deepseek],
-        "ui speech key shows deepseek")
-    check(SpeechEngineAvailability.resolvedSelection(
-        preferred: "deepseek", resolvedDeepSeekKey: "") == .system,
-        "ui speech removed key falls back to system")
-    check(SpeechEngineAvailability.resolvedSelection(
-        preferred: "deepseek", resolvedDeepSeekKey: "k") == .deepseek,
-        "ui speech keeps deepseek with key")
+    // p3k 音色选择单一下拉：顺序/标题/禁用项
+    check(VoiceSelection.allCases == [.system, .deepSeekStella,
+          .deepSeekTide, .deepSeekShell, .deepSeekWave],
+          "p3k voice selection order")
+    check(VoiceSelection.system.title(hasDeepSeekKey: false) == "系统音色"
+          && VoiceSelection.deepSeekStella.title(hasDeepSeekKey: true)
+            == "DeepSeek · 海星 stella（女声）"
+          && VoiceSelection.deepSeekTide.title(hasDeepSeekKey: true)
+            == "DeepSeek · 暗潮 tide（男声）"
+          && VoiceSelection.deepSeekShell.title(hasDeepSeekKey: true)
+            == "DeepSeek · 贝壳（官方 API 未开放）"
+          && VoiceSelection.deepSeekWave.title(hasDeepSeekKey: true)
+            == "DeepSeek · 白浪（官方 API 未开放）",
+          "p3k voice selection titles")
+    check(VoiceSelection.deepSeekStella.title(hasDeepSeekKey: false)
+            .contains("需先添加 DeepSeek Key")
+          && VoiceSelection.deepSeekTide.title(hasDeepSeekKey: false)
+            .contains("需先添加 DeepSeek Key"),
+          "p3k no key titles say add key first")
+    check(VoiceSelection.system.isSelectable(hasDeepSeekKey: false)
+          && !VoiceSelection.deepSeekStella.isSelectable(hasDeepSeekKey: false)
+          && !VoiceSelection.deepSeekTide.isSelectable(hasDeepSeekKey: false)
+          && VoiceSelection.deepSeekStella.isSelectable(hasDeepSeekKey: true)
+          && VoiceSelection.deepSeekTide.isSelectable(hasDeepSeekKey: true),
+          "p3k deepseek voices disabled without key")
+    check(!VoiceSelection.deepSeekShell.isSelectable(hasDeepSeekKey: true)
+          && !VoiceSelection.deepSeekWave.isSelectable(hasDeepSeekKey: true)
+          && VoiceSelection.deepSeekShell.deepSeekVoiceID == nil
+          && VoiceSelection.deepSeekWave.deepSeekVoiceID == nil,
+          "p3k shell wave never selectable no invented voice id")
+    check(VoiceSelection.fromStored(engine: "system", deepSeekVoice: "tide")
+            == .system
+          && VoiceSelection.fromStored(engine: "deepseek", deepSeekVoice: "stella")
+            == .deepSeekStella
+          && VoiceSelection.fromStored(engine: "deepseek", deepSeekVoice: "tide")
+            == .deepSeekTide
+          && VoiceSelection.deepSeekTide.storedEngine == "deepseek"
+          && VoiceSelection.system.storedEngine == "system",
+          "p3k voice selection maps stored prefs")
 
     check(SidebarPage.allCases.count == 16, "ui sidebar pages with settings subitems")
     check(SettingsCategory.allCases.count == 8
@@ -1555,12 +1582,12 @@ do {
 check(TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "en", text: " brake ")
       == TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "en", text: "brake"),
       "tts cache key trims whitespace")
-check(TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "en-US", text: "US")
-      != TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "en-US", text: "us"),
+check(TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "en", text: "US")
+      != TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "en", text: "us"),
       "tts cache key case sensitive US vs us")
-check(TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "en-US", text: "brake")
-      != TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "en-GB", text: "brake"),
-      "tts cache key differs by accent locale")
+check(TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "en", text: "brake")
+      == TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "en", text: "brake"),
+      "p3k tts cache key lang has no accent locale")
 check(TTSCachePolicy.evictions(order: ["a","b","c"], limit: 2) == ["a"]
       && TTSCachePolicy.evictions(order: ["a"], limit: 50).isEmpty,
       "tts memory cache eviction limit")
@@ -1571,54 +1598,48 @@ check(TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "en", text: 
       != TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "zh", text: "brake"),
       "tts cache key differs by language")
 
-// p2x 英文口音：默认美式、未知回落、locale 精确过滤
-check(EnglishAccent.normalized(nil) == .american, "accent default american")
-check(EnglishAccent.normalized("en-GB") == .british, "accent british stored")
-check(EnglishAccent.normalized("en-AU") == .american, "accent unknown falls back")
-check(EnglishAccent.american.matches(voiceLanguage: "en-US")
-      && !EnglishAccent.american.matches(voiceLanguage: "en-GB")
-      && !EnglishAccent.american.matches(voiceLanguage: "en-AU"),
-      "accent american filter exact")
-check(EnglishAccent.british.matches(voiceLanguage: "en_GB")
-      && !EnglishAccent.british.matches(voiceLanguage: "en-US"),
-      "accent british filter exact")
-// p2x 英文单词确定性路由：单词走系统语音，短语/中文不强制
-check(SpeechRouting.shouldUseSystemVoice(text: "brake", lang: "en"),
-      "english word routes to system voice")
-check(SpeechRouting.shouldUseSystemVoice(text: "well-known", lang: "en"),
-      "hyphenated word routes to system voice")
-check(SpeechRouting.shouldUseSystemVoice(text: "brake fluid", lang: "en"),
-      "english 2-word phrase routes to system voice")
-check(SpeechRouting.shouldUseSystemVoice(text: "brake fluid level", lang: "en"),
-      "english 3-word phrase routes to system voice")
-check(!SpeechRouting.shouldUseSystemVoice(text: "check the brake fluid level", lang: "en"),
-      "english long sentence follows engine setting")
-check(SpeechRouting.actualEngineMessage(engine: "system", accent: .american, fallback: nil)
-        .contains("系统语音")
-      && SpeechRouting.actualEngineMessage(engine: "deepseek", accent: .american, fallback: nil)
-        .contains("DeepSeek")
-      && SpeechRouting.actualEngineMessage(engine: "system", accent: .american, fallback: .requestFailed)
+// p3k 路由：选 DeepSeek 全部走 DeepSeek（含单词/短语），
+// 选系统全部系统；无 Key/超长不走 DeepSeek
+check(SpeechRouting.useDeepSeek(selection: .deepSeekStella,
+      hasKey: true, textCount: 5),
+      "p3k english word follows deepseek selection")
+check(SpeechRouting.useDeepSeek(selection: .deepSeekTide,
+      hasKey: true, textCount: 11),
+      "p3k english phrase follows deepseek selection")
+check(!SpeechRouting.useDeepSeek(selection: .system,
+      hasKey: true, textCount: 5),
+      "p3k system selection stays system")
+check(!SpeechRouting.useDeepSeek(selection: .deepSeekStella,
+      hasKey: false, textCount: 5),
+      "p3k deepseek without key falls back")
+check(!SpeechRouting.useDeepSeek(selection: .deepSeekShell,
+      hasKey: true, textCount: 5),
+      "p3k unavailable voice never routes deepseek")
+check(!SpeechRouting.useDeepSeek(selection: .deepSeekStella,
+      hasKey: true, textCount: 2001),
+      "p3k too long falls back")
+check(SpeechRouting.actualEngineMessage(engine: "system", fallback: nil)
+        == "本次朗读：系统语音"
+      && SpeechRouting.actualEngineMessage(engine: "deepseek", fallback: nil)
+        == "本次朗读：DeepSeek 语音（在线）"
+      && SpeechRouting.actualEngineMessage(engine: "system", fallback: .requestFailed)
         .contains("已改用系统语音"),
-      "actual engine message transparent")
-check(!SpeechRouting.shouldUseSystemVoice(text: "刹车", lang: "zh"),
-      "chinese not forced by english word rule")
-check(!SpeechRouting.isSingleEnglishWord("brake."),
-      "punctuated text not single word")
+      "p3k actual engine message no accent wording")
 
-// p2z TTS 回退可见：选 DeepSeek 却走系统须明示；单词强制/系统引擎不提示
-check(SpeechFallback.reason(engineIsDeepSeek: true, forceSystemWord: false,
+// p3k TTS 回退可见：选 DeepSeek 却走系统须明示；系统引擎不提示
+check(SpeechFallback.reason(engineIsDeepSeek: true,
                             hasKey: false, textCount: 10) == .noKey,
       "fallback no key surfaced")
-check(SpeechFallback.reason(engineIsDeepSeek: true, forceSystemWord: false,
+check(SpeechFallback.reason(engineIsDeepSeek: true,
                             hasKey: true, textCount: 2001) == .textTooLong,
       "fallback too long surfaced")
-check(SpeechFallback.reason(engineIsDeepSeek: true, forceSystemWord: true,
-                            hasKey: false, textCount: 5) == nil,
-      "fallback single word route not surfaced")
-check(SpeechFallback.reason(engineIsDeepSeek: false, forceSystemWord: false,
+check(SpeechFallback.reason(engineIsDeepSeek: true,
+                            hasKey: false, textCount: 5) == .noKey,
+      "p3k fallback single word no key surfaced")
+check(SpeechFallback.reason(engineIsDeepSeek: false,
                             hasKey: false, textCount: 10) == nil,
       "fallback system engine not surfaced")
-check(SpeechFallback.reason(engineIsDeepSeek: true, forceSystemWord: false,
+check(SpeechFallback.reason(engineIsDeepSeek: true,
                             hasKey: true, textCount: 100) == nil,
       "fallback deepseek normal path nil")
 check(SpeechFallbackReason.requestFailed.userMessage.contains("系统语音")
@@ -2130,7 +2151,20 @@ check(!ReviewEligibility.isEligible(lemma: "成功", kind: "word"), "p3i review 
 check(LanguageDirection.resolve(detected: "ja", preferredSource: "auto", preferredTarget: "auto").target == "zh", "p3i ja auto to zh")
 check(LanguageDirection.resolve(detected: "fr", preferredSource: "auto", preferredTarget: "ja").target == "ja", "p3i fr fixed ja")
 check(LanguageDirection.resolve(detected: "ko", preferredSource: "auto", preferredTarget: "ko").target == "zh", "p3i same target flips zh")
-check(AccentVariantText.convert("color center", lang: "en-GB") == "colour centre", "p3i deepseek uk spelling")
-check(AccentVariantText.convert("colour centre", lang: "en-US") == "color center", "p3i deepseek us spelling")
+// p3k 今日复习显隐判定：默认关、关时整段隐藏、开时全显
+check(!ReviewVisibility.shouldShow(stored: nil)
+      && !ReviewVisibility.shouldShow(stored: false)
+      && ReviewVisibility.shouldShow(stored: true),
+      "p3k review visibility default off")
+check(ReviewVisibility.elements(stored: nil)
+        == ReviewVisibility.Elements(reviewSection: false,
+                                     addReviewEntry: false,
+                                     dueReviewEntry: false)
+      && ReviewVisibility.elements(stored: false).reviewSection == false
+      && ReviewVisibility.elements(stored: true)
+        == ReviewVisibility.Elements(reviewSection: true,
+                                     addReviewEntry: true,
+                                     dueReviewEntry: true),
+      "p3k review elements hidden when off shown when on")
 print(failures == 0 ? "ALL PASS" : "\(failures) FAILURES")
 exit(failures == 0 ? 0 : 1)

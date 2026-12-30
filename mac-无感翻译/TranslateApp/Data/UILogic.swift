@@ -1,7 +1,7 @@
 import Foundation
 
 /// UI 重构的纯逻辑层（Foundation only，可单测）：
-/// 删除确认文案、朗读引擎按已添加 API 动态出现判定、
+/// 删除确认文案、朗读音色选择与禁用判定、今日复习显隐判定、
 /// 统计下钻映射、侧边栏页面定义、Soul 可调偏好模型。
 /// 表现层（AppKit）只渲染这里的状态，不另发明规则。
 
@@ -136,53 +136,65 @@ enum DeleteConfirmation {
     }
 }
 
-// MARK: 朗读引擎按已添加 API 动态出现（UI_DESIGN §4.9，用户定版）
+// MARK: 朗读音色选择（p3k：单一下拉合并引擎与音色）
 
-/// 语音服务商注册表：服务商 → Key 判定 → 引擎名 → 音色列表。
-/// 没添加 Key 的服务商不出现在设置里（不显示、不占位、不灰置）；
-/// 翻译专用、无语音能力的 API 不产生朗读选项。
-enum SpeechProvider: String, CaseIterable {
+/// 音色选择单一下拉（p3k）：系统音色 / DeepSeek 海星 / 暗潮 /
+/// 贝壳 / 白浪。DeepSeek 官方 TTS API 只有 stella（海星，女声）
+/// 与 tide（暗潮，男声）两个 voice_id；贝壳、白浪是 DeepSeek App
+/// 内音色，官方 API 未开放、无 voice_id，列出但禁用不可选，
+/// 不得编造 id 猜测调用。无 DeepSeek Key 时海星/暗潮同样禁用。
+enum VoiceSelection: String, CaseIterable {
     case system
-    case deepseek
+    case deepSeekStella = "stella"
+    case deepSeekTide = "tide"
+    case deepSeekShell = "shell-unavailable"
+    case deepSeekWave = "wave-unavailable"
 
-    var displayName: String {
+    /// 下拉显示名；无 Key 时 DeepSeek 可用音色标注需先添加 Key。
+    func title(hasDeepSeekKey: Bool) -> String {
         switch self {
-        case .system: return "系统语音（离线免费）"
-        case .deepseek: return "DeepSeek 语音（联网收费）"
+        case .system: return "系统音色"
+        case .deepSeekStella:
+            return "DeepSeek · 海星 stella（女声）"
+                + (hasDeepSeekKey ? "" : "（需先添加 DeepSeek Key）")
+        case .deepSeekTide:
+            return "DeepSeek · 暗潮 tide（男声）"
+                + (hasDeepSeekKey ? "" : "（需先添加 DeepSeek Key）")
+        case .deepSeekShell: return "DeepSeek · 贝壳（官方 API 未开放）"
+        case .deepSeekWave: return "DeepSeek · 白浪（官方 API 未开放）"
         }
     }
 
-    var voices: [(id: String, title: String)] {
+    /// 是否可选：系统恒可选；海星/暗潮须有 Key；贝壳/白浪永不可选。
+    func isSelectable(hasDeepSeekKey: Bool) -> Bool {
         switch self {
-        case .system: return [] // 系统音色按语言另列（中/英文下拉）
-        case .deepseek:
-            return [("stella", "stella（女声）"), ("tide", "tide（男声）")]
+        case .system: return true
+        case .deepSeekStella, .deepSeekTide: return hasDeepSeekKey
+        case .deepSeekShell, .deepSeekWave: return false
         }
     }
-}
 
-enum SpeechEngineAvailability {
-    /// 当前可用的朗读引擎：系统语音恒有；DeepSeek 仅当已有可用 Key
-    /// （专用 Key，或 AI 接口为 DeepSeek 时复用 AI Key，
-    /// 与 TranslateSettings.resolvedDeepSeekTTSKey 口径一致）才出现。
-    static func availableProviders(resolvedDeepSeekKey: String)
-        -> [SpeechProvider] {
-        resolvedDeepSeekKey.isEmpty ? [.system] : [.system, .deepseek]
-    }
-
-    /// 选中引擎在可用列表里不存在时回退系统语音
-    /// （移除正在用的 Key 后不留指向不存在引擎的选中状态）。
-    static func resolvedSelection(preferred: String,
-                                  resolvedDeepSeekKey: String)
-        -> SpeechProvider {
-        let available = availableProviders(
-            resolvedDeepSeekKey: resolvedDeepSeekKey)
-        if let p = SpeechProvider(rawValue: preferred),
-           available.contains(p) {
-            return p
+    var isDeepSeek: Bool { self != .system }
+    /// DeepSeek 官方 voice_id；系统与未开放音色为 nil（不编造）。
+    var deepSeekVoiceID: String? {
+        switch self {
+        case .deepSeekStella: return "stella"
+        case .deepSeekTide: return "tide"
+        case .system, .deepSeekShell, .deepSeekWave: return nil
         }
-        return .system
     }
+
+    /// 旧偏好（speechEngine + deepSeekVoice）映射到单一下拉选中项，
+    /// 升级不丢用户已选音色。
+    static func fromStored(engine: String, deepSeekVoice: String)
+        -> VoiceSelection {
+        guard engine == "deepseek" else { return .system }
+        return deepSeekVoice == "tide" ? .deepSeekTide : .deepSeekStella
+    }
+
+    /// 写回旧偏好键（speechEngine / deepSeekVoice）；未开放音色
+    /// 不得写入，调用方须先判 isSelectable。
+    var storedEngine: String { isDeepSeek ? "deepseek" : "system" }
 }
 
 // MARK: 朗读单飞闸门（p2n：防 bre/ba/brake 式重复重启）
@@ -235,60 +247,6 @@ struct SpeechGate {
     var hasActive: Bool { activeKey != nil }
 }
 
-// MARK: 英文发音口音（p2x：美式默认 / 英式可选）
-
-/// 英文发音口音：美式 en-US（默认）/ 英式 en-GB。
-/// 系统语音按 locale 精确过滤；DeepSeek TTS 接口无 locale 参数，
-/// 口音只对系统语音生效（设置页明示），英文单词强制走系统语音
-/// 保证发音确定性，长句走 DeepSeek 时靠音频缓存复用同一份。
-enum EnglishAccent: String, CaseIterable {
-    case american = "en-US"
-    case british = "en-GB"
-
-    var locale: String { rawValue }
-    var displayName: String {
-        self == .american ? "美式（en-US）" : "英式（en-GB）"
-    }
-    /// 存量/未知值一律回落美式（默认口音）
-    static func normalized(_ stored: String?) -> EnglishAccent {
-        EnglishAccent(rawValue: stored ?? "") ?? .american
-    }
-    /// 系统音色 language 是否属于本口音（en-US / en-GB 精确匹配，
-    /// en-AU 等其他地区不混入；下划线写法一并认）
-    func matches(voiceLanguage: String) -> Bool {
-        voiceLanguage.replacingOccurrences(of: "_", with: "-")
-            .lowercased() == locale.lowercased()
-    }
-}
-
-
-/// p3i DeepSeek 无口音参数的可用办法：按口音转换英美拼写变体
-/// （colour/color 等）再合成，缓存键已含口音 locale 分开存；
-/// 效果弱于本地音色，设置页明示。词/短语仍走本地保证区别。
-/// 纯函数放 UILogic（Foundation only）以便数据层单测直接覆盖；
-/// SpeechService.accentVariantText 仅作转发。
-enum AccentVariantText {
-    static func convert(_ text: String, lang: String) -> String {
-        let pairs = [("color","colour"),("favorite","favourite"),("center","centre"),
-            ("organize","organise"),("realize","realise"),("behavior","behaviour"),
-            ("neighbor","neighbour"),("labor","labour"),("theater","theatre"),
-            ("program","programme"),("check","cheque"),("gray","grey"),
-            ("license","licence"),("practice","practise"),("traveling","travelling"),
-            ("canceled","cancelled"),("modeling","modelling"),("fueling","fuelling")]
-        var out = text
-        for (us, uk) in pairs {
-            if lang == "en-GB" {
-                out = out.replacingOccurrences(of: us, with: uk)
-                    .replacingOccurrences(of: us.capitalized, with: uk.capitalized)
-            } else if lang == "en-US" {
-                out = out.replacingOccurrences(of: uk, with: us)
-                    .replacingOccurrences(of: uk.capitalized, with: us.capitalized)
-            }
-        }
-        return out
-    }
-}
-
 enum ReviewEligibility {
     /// p3i 复习只收英文词/短语（≤4词、≤40字、含字母、无长中文段落）
     static func isEligible(lemma: String, kind: String) -> Bool {
@@ -301,37 +259,37 @@ enum ReviewEligibility {
         return kind == "word" || kind == "phrase" || words.count <= 4
     }
 }
+/// 今日复习显隐判定（p3k）：开关默认关；关时复习区整框不占位，
+/// 加入/到期入口一并隐藏。存储缺失（从未设置）按关处理。
+enum ReviewVisibility {
+    static func shouldShow(stored: Bool?) -> Bool { stored ?? false }
+    struct Elements: Equatable {
+        var reviewSection: Bool
+        var addReviewEntry: Bool
+        var dueReviewEntry: Bool
+    }
+    static func elements(stored: Bool?) -> Elements {
+        let show = shouldShow(stored: stored)
+        return Elements(reviewSection: show, addReviewEntry: show,
+                        dueReviewEntry: show)
+    }
+}
+
 enum SpeechRouting {
-    /// 单个英文单词（字母/连字符/撇号，无空格）：发音须确定，
-    /// 强制系统语音按所选口音读，不走生成式 DeepSeek 漂移合成。
-    static func isSingleEnglishWord(_ text: String) -> Bool {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty, t.count <= 40 else { return false }
-        return t.allSatisfy {
-            $0.isLetter && $0.isASCII || $0 == "-" || $0 == "'"
-        } && t.contains { $0.isLetter }
+    /// p3k 路由：选系统音色全部系统语音；选 DeepSeek 音色全部走
+    /// DeepSeek（含英文单词/短语，不再强制系统）；无 Key/超长回退
+    /// 系统并明示（SpeechFallback）。
+    static func useDeepSeek(selection: VoiceSelection, hasKey: Bool,
+                            textCount: Int) -> Bool {
+        selection.deepSeekVoiceID != nil && hasKey && textCount <= 2000
     }
-    /// A1：英文单词与 2~3 词短语走系统语音（确定性发音）；
-    /// 4 词以上长句与中文按用户引擎配置。
-    static func englishWordCount(_ text: String) -> Int? {
-        let words = text.split(whereSeparator: { $0.isWhitespace })
-        guard !words.isEmpty,
-              words.allSatisfy({ isSingleEnglishWord(String($0)) })
-        else { return nil }
-        return words.count
-    }
-    static func shouldUseSystemVoice(text: String, lang: String) -> Bool {
-        // p3i 英文词/短语本地口音保证；长句可选 DeepSeek 在线（拼写变体+分口音缓存）
-        guard lang == "en", let n = englishWordCount(text) else { return lang == "en" }
-        return n <= 3
-    }
-    /// 实际引擎明示文案：设置与实际不得静默不一致。
-    static func actualEngineMessage(engine: String, accent: EnglishAccent,
+    /// 实际引擎明示文案：设置与实际不得静默不一致（无口音字样）。
+    static func actualEngineMessage(engine: String,
                                     fallback: SpeechFallbackReason?) -> String {
         if let fallback { return fallback.userMessage }
         return engine == "deepseek"
-            ? "本次朗读：DeepSeek 语音（在线，无口音控制）"
-            : "本次朗读：系统语音（\(accent.displayName)）"
+            ? "本次朗读：DeepSeek 语音（在线）"
+            : "本次朗读：系统语音"
     }
 }
 
@@ -342,7 +300,8 @@ enum SpeechRouting {
 /// 引擎+音色+语言+归一化文本缓存复用，之后每次点击播同一份音频。
 enum TTSCacheKey {
     /// A2：保留大小写（US/us 不同读音不得碰撞），仅去首尾空白；
-    /// 引擎+音色+语言（含口音 locale）+原文共同决定键。
+    /// 引擎+音色+语言（en/zh，不含口音）+原文共同决定键；
+    /// p3k 前带 locale 的旧缓存自然失效、不删文件。
     static func make(engine: String, voiceID: String, lang: String, text: String) -> String {
         let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return [engine, voiceID, lang, normalized].joined(separator: "|")
@@ -362,8 +321,6 @@ enum TTSCachePolicy {
 
 /// DeepSeek 朗读未能按所选引擎播放、改用系统语音的原因。
 /// 回退不得静默（TTS 审计结论）：界面据此明示本次实际来源。
-/// 英文单词强制系统语音是既定确定性路线、设置页已明示，
-/// 不算回退、不发提示，避免每读一词刷状态行。
 enum SpeechFallbackReason: String {
     case requestFailed   // 无 Key/网络/非 200/非 WAV，重试后仍失败
     case playbackFailed  // 音频解码/播放失败
@@ -386,16 +343,16 @@ enum SpeechFallbackReason: String {
         }
     }
 
-    /// 是否应向用户明示：全部明示（单词强制系统语音不走本枚举）。
+    /// 是否应向用户明示：全部明示。
     var shouldSurface: Bool { true }
 }
 
 /// 是否属于「选了 DeepSeek 却没走 DeepSeek」的回退（纯判定，可单测）。
-/// 单词强制系统语音返回 nil（既定路线）；引擎本就是系统返回 nil。
+/// 引擎本就是系统返回 nil。
 enum SpeechFallback {
-    static func reason(engineIsDeepSeek: Bool, forceSystemWord: Bool,
+    static func reason(engineIsDeepSeek: Bool,
                        hasKey: Bool, textCount: Int) -> SpeechFallbackReason? {
-        guard engineIsDeepSeek, !forceSystemWord else { return nil }
+        guard engineIsDeepSeek else { return nil }
         if textCount > 2000 { return .textTooLong }
         if !hasKey { return .noKey }
         return nil

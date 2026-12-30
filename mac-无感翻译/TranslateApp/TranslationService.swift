@@ -192,40 +192,43 @@ final class TranslateSettings: @unchecked Sendable {
         get { d.object(forKey: "autoSpeak") as? Bool ?? false }
         set { d.set(newValue, forKey: "autoSpeak") }
     }
-    /// 朗读音色（AVSpeechSynthesisVoice identifier），中英文分开选；
-    /// nil/空 = 系统默认。所选音色被卸载时朗读自动回退系统默认，不报错。
-    var chineseVoiceID: String? {
-        get { let v = d.string(forKey: "speechVoice_zh"); return (v?.isEmpty == false) ? v : nil }
-        set { if let v = newValue, !v.isEmpty { d.set(v, forKey: "speechVoice_zh") }
-              else { d.removeObject(forKey: "speechVoice_zh") } }
-    }
-    var englishVoiceID: String? {
-        get { let v = d.string(forKey: "speechVoice_en"); return (v?.isEmpty == false) ? v : nil }
-        set { if let v = newValue, !v.isEmpty { d.set(v, forKey: "speechVoice_en") }
-              else { d.removeObject(forKey: "speechVoice_en") } }
-    }
+    // p3k：系统音色统一用系统默认音色，不再分中英文选音色；
+    // 旧 speechVoice_zh/en 与 englishAccent 偏好键保留存储兼容，
+    // 不再生效、不再展示（不删用户数据）。
     /// 朗读引擎：system=macOS 系统语音（默认，离线免费）；
     /// deepseek=DeepSeek 官方 TTS（联网、按字符收费，文本发往 DeepSeek 服务器）。
     var speechEngine: String {
         get { d.string(forKey: "speechEngine") == "deepseek" ? "deepseek" : "system" }
         set { d.set(newValue == "deepseek" ? "deepseek" : "system", forKey: "speechEngine") }
     }
-    /// 英文发音口音（p2x）：美式 en-US 默认 / 英式 en-GB；
-    /// 只对系统语音生效，DeepSeek 无 locale 参数（设置页明示）。
     /// p3i 今日复习展示总开关，默认关（记录照常，只控制记忆页展示）
     var showReview: Bool {
         get { d.bool(forKey: "showReview") }
         set { d.set(newValue, forKey: "showReview") }
-    }
-    var englishAccent: EnglishAccent {
-        get { EnglishAccent.normalized(d.string(forKey: "englishAccent")) }
-        set { d.set(newValue.rawValue, forKey: "englishAccent") }
     }
     /// DeepSeek TTS 音色：stella=女声（默认）/ tide=男声，中英文共用同一音色。
     var deepSeekVoice: String {
         get { d.string(forKey: "deepSeekVoice") == "tide" ? "tide" : "stella" }
         set { d.set(newValue == "tide" ? "tide" : "stella", forKey: "deepSeekVoice") }
     }
+    /// p3k 音色选择（单一下拉）：由 speechEngine + deepSeekVoice
+    /// 两旧键映射，写回同两键，升级不丢已选音色。
+    /// 未开放音色（贝壳/白浪）不可选，写入直接忽略。
+    var voiceSelection: VoiceSelection {
+        get {
+            VoiceSelection.fromStored(engine: speechEngine,
+                                      deepSeekVoice: deepSeekVoice)
+        }
+        set {
+            guard newValue == .system || newValue.deepSeekVoiceID != nil
+            else { return }
+            speechEngine = newValue.storedEngine
+            if let id = newValue.deepSeekVoiceID { deepSeekVoice = id }
+        }
+    }
+    /// 是否已配置 DeepSeek TTS Key（只看非机密标记，不读钥匙串，
+    /// 设置页禁用判定用；与 resolvedDeepSeekTTSKey 口径一致）。
+    var hasDeepSeekVoiceKey: Bool { hasDeepSeekTTSKeyConfigured }
     /// DeepSeek TTS 专用 Key（Keychain）。只读；写入走 saveDeepSeekTTSKey。
     var deepSeekTTSKey: String { secret(account: "deepSeekTTSKey", legacyKey: "deepSeekTTSKey") }
     @discardableResult

@@ -526,6 +526,24 @@ enum DesignSystem {
             super.removeAllItems(); needsDisplay = true
             invalidateIntrinsicContentSize()
         }
+        /// p3k 禁用项支持：原生 NSPopUpButton 菜单默认 autoenablesItems
+        /// 会按 target/action 校验把禁用项重新启用；关掉自动启用后
+        /// NSMenuItem.isEnabled=false 才真正不可选（灰显）。
+        func setItemEnabled(_ enabled: Bool, at index: Int) {
+            menu?.autoenablesItems = false
+            item(at: index)?.isEnabled = enabled
+        }
+        /// 一次性填入标题+可用性（音色选择：未开放/无 Key 项禁用）。
+        func setItems(_ items: [(title: String, enabled: Bool)]) {
+            removeAllItems()
+            addItems(withTitles: items.map(\.title))
+            menu?.autoenablesItems = false
+            for (i, item) in items.enumerated() {
+                self.item(at: i)?.isEnabled = item.enabled
+            }
+            needsDisplay = true
+            invalidateIntrinsicContentSize()
+        }
         override func draw(_ dirtyRect: NSRect) {
             let alpha: CGFloat = isEnabled ? 1 : 0.45
             let r = bounds.insetBy(dx: 0.5, dy: 0.5)
