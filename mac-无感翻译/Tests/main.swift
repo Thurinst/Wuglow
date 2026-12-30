@@ -2242,7 +2242,7 @@ do {
     check(pmem.settings.injectionEnabled
           && !pmem.settings.aiAssistEnabled,
           "p3n injection default on ai assist default off")
-    check(pmem.weeklyDigest().contains("证据不足"),
+    check(player.memoryQuery?.weeklyDigest() ?? "".contains("证据不足"),
           "p3n digest cold start honest")
     for day in [2, 1, 0] {
         _ = try pstats.recordTranslationSuccessSync(
@@ -2264,7 +2264,7 @@ do {
         + "WHERE term_id = 'harness|en' AND type = 'repeat_query';")
         .first?["c"]?.intValue ?? 0)
     check(pointCount == 1, "p3n L2 points idempotent on recompute")
-    _ = pmem.profile(windowDays: 30)
+    _ = player.memoryQuery?.profile(windowDays: 30)
     check(((try pdb.query(
         "SELECT COUNT(*) AS c FROM user_profile_snapshots "
         + "WHERE window = '30d' AND expires_at > computed_at;")
@@ -2272,7 +2272,7 @@ do {
         "p3n L3 profile snapshot persisted with expiry")
     try pmem.setMastered("harness|en", mastered: true)
     check(pmem.isMastered("harness|en")
-          && !pmem.hardTerms().contains { $0.lemma == "harness" }
+          && !(player.memoryQuery?.hardTerms() ?? []).contains { $0.lemma == "harness" }
           && pmem.memoryPoints(termID: "harness|en")
               .contains { $0.type == "user_mastered" },
           "p3n user mastered excludes hard candidates")

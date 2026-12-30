@@ -938,7 +938,7 @@ final class MemoryPanelWindowController: NSWindowController,
         profileText.string = "加载画像概览中…"
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let profile = DataLayer.shared.memoryQuery?.profile(windowDays: days)
-            let digest = DataLayer.shared.memoryService?.weeklyDigest() ?? "" 
+            let digest = DataLayer.shared.memoryQuery?.weeklyDigest() ?? "" 
             DispatchQueue.main.async {
                 guard let self, let profile else {
                     self?.profileText.string = "画像概览暂不可用。"
