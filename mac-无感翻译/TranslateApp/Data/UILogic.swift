@@ -1,26 +1,24 @@
 import Foundation
 
 /// UI 重构的纯逻辑层（Foundation only，可单测）：
-/// 删除确认文案、朗读音色选择与禁用判定、今日复习显隐判定、
+/// 删除确认文案、朗读音色选择与禁用判定、
 /// 统计下钻映射、侧边栏页面定义、Soul 可调偏好模型。
 /// 表现层（AppKit）只渲染这里的状态，不另发明规则。
 
 // MARK: 侧边栏导航
 
-/// 设置分类（p3j：从设置页顶部分类条拆到左导航子项，
-/// 设置页本体只留「通用」，其余分类各自成页）。
+/// 设置分类（p3k 定版）：左导航「设置」分组内四个同级大项——
+/// 通用（含开机自启/状态栏/快捷键/划词触发）、翻译服务
+/// （API + 朗读音色选择）、数据与备份、账户与同步；
+/// 关于在分组末尾。记忆与隐私不再是设置项，内嵌「我的记忆」页。
 enum SettingsCategory: String, CaseIterable {
-    case general, selection, translation, speech, memory, data, account, hotkeys
+    case general, translation, data, account
     var title: String {
         switch self {
         case .general: return "通用"
-        case .selection: return "划词与弹窗"
         case .translation: return "翻译服务"
-        case .speech: return "朗读"
-        case .memory: return "记忆与隐私"
         case .data: return "数据与备份"
         case .account: return "账户与同步"
-        case .hotkeys: return "快捷键"
         }
     }
     /// 只有含 Key/接口/模型文本框的翻译服务页需要保存按钮；
@@ -30,9 +28,8 @@ enum SettingsCategory: String, CaseIterable {
 
 enum SidebarPage: String, CaseIterable {
     case translate, popup, screenshot, statistics, memory, soul, identity
-    case settings, selectionSettings, translationSettings, speechSettings
-    case memorySettings, dataSettings, accountSettings, hotkeySettings, about
-    /// 原型 9 页 + p3j 设置子页 7 个（设置分组下缩进子项）
+    case settings, translationSettings, dataSettings, accountSettings, about
+    /// 原型 9 页 + 设置大项 3 个（翻译服务/数据与备份/账户与同步）
 
     var title: String {
         switch self {
@@ -44,19 +41,14 @@ enum SidebarPage: String, CaseIterable {
         case .soul: return "Wuglow 的灵魂"
         case .identity: return "产品身份"
         case .settings: return "通用"
-        case .selectionSettings: return "划词与弹窗"
         case .translationSettings: return "翻译服务"
-        case .speechSettings: return "朗读"
-        case .memorySettings: return "记忆与隐私"
         case .dataSettings: return "数据与备份"
         case .accountSettings: return "账户与同步"
-        case .hotkeySettings: return "快捷键"
         case .about: return "关于"
         }
     }
 
-    /// SF Symbol（统一线性图标，同一粗细；逐个对应原型 SVG：
-    /// 双向箭头 / 鼠标指针 / 取景框 / 柱状图 / 数据库 / 星芒 / 身份卡 / 滑杆 / 信息）
+    /// SF Symbol（统一线性图标，同一粗细）
     var symbol: String {
         switch self {
         case .translate: return "arrow.left.arrow.right"
@@ -67,13 +59,9 @@ enum SidebarPage: String, CaseIterable {
         case .soul: return "sparkles"
         case .identity: return "person.text.rectangle"
         case .settings: return "slider.horizontal.3"
-        case .selectionSettings: return "cursorarrow.click"
         case .translationSettings: return "globe"
-        case .speechSettings: return "speaker.wave.2"
-        case .memorySettings: return "lock.shield"
         case .dataSettings: return "externaldrive"
         case .accountSettings: return "person.crop.circle"
-        case .hotkeySettings: return "keyboard"
         case .about: return "info.circle"
         }
     }
@@ -82,20 +70,14 @@ enum SidebarPage: String, CaseIterable {
     var settingsCategory: SettingsCategory? {
         switch self {
         case .settings: return .general
-        case .selectionSettings: return .selection
         case .translationSettings: return .translation
-        case .speechSettings: return .speech
-        case .memorySettings: return .memory
         case .dataSettings: return .data
         case .accountSettings: return .account
-        case .hotkeySettings: return .hotkeys
         default: return nil
         }
     }
-    /// 左导航缩进子项（通用为设置分组首项，不缩进）
-    var isSettingsSubitem: Bool {
-        settingsCategory != nil && self != .settings
-    }
+    /// p3k 设置四项同级大项，不缩进（保留属性供导航行高/缩进判定）
+    var isSettingsSubitem: Bool { false }
 
     /// AI 个性化分组（记忆/灵魂/身份），侧边栏以分组标题呈现
     var isPersonalization: Bool {
@@ -259,22 +241,6 @@ enum ReviewEligibility {
         return kind == "word" || kind == "phrase" || words.count <= 4
     }
 }
-/// 今日复习显隐判定（p3k）：开关默认关；关时复习区整框不占位，
-/// 加入/到期入口一并隐藏。存储缺失（从未设置）按关处理。
-enum ReviewVisibility {
-    static func shouldShow(stored: Bool?) -> Bool { stored ?? false }
-    struct Elements: Equatable {
-        var reviewSection: Bool
-        var addReviewEntry: Bool
-        var dueReviewEntry: Bool
-    }
-    static func elements(stored: Bool?) -> Elements {
-        let show = shouldShow(stored: stored)
-        return Elements(reviewSection: show, addReviewEntry: show,
-                        dueReviewEntry: show)
-    }
-}
-
 enum SpeechRouting {
     /// p3k 路由：选系统音色全部系统语音；选 DeepSeek 音色全部走
     /// DeepSeek（含英文单词/短语，不再强制系统）；无 Key/超长回退
@@ -529,8 +495,8 @@ enum ProductIdentity {
 
 enum MemoryFlow {
     static let steps = [
-        "第一步：今日复习",
-        "第二步：选词条看详情，加入今日复习",
+        "选词条看详情",
+        "确认或纠正译法",
     ]
     static let moreTitle = "更多 / 管理记忆"
     static let candidateDestination =

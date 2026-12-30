@@ -1374,15 +1374,20 @@ do {
           && VoiceSelection.system.storedEngine == "system",
           "p3k voice selection maps stored prefs")
 
-    check(SidebarPage.allCases.count == 16, "ui sidebar pages with settings subitems")
-    check(SettingsCategory.allCases.count == 8
+    check(SidebarPage.allCases.count == 12, "p3k sidebar pages settings four peers")
+    check(SettingsCategory.allCases == [.general, .translation, .data, .account]
           && SidebarPage.settings.settingsCategory == .general
-          && SidebarPage.hotkeySettings.settingsCategory == .hotkeys
-          && SidebarPage.translate.settingsCategory == nil,
-          "ui settings categories map to sidebar")
+          && SidebarPage.translationSettings.settingsCategory == .translation
+          && SidebarPage.dataSettings.settingsCategory == .data
+          && SidebarPage.accountSettings.settingsCategory == .account
+          && SidebarPage.translate.settingsCategory == nil
+          && SidebarPage.memory.settingsCategory == nil
+          && !SidebarPage.translationSettings.isSettingsSubitem
+          && SidebarPage.about.title == "关于",
+          "p3k settings categories four peer items no selection hotkey memory")
     check(SettingsCategory.translation.needsSaveButton
           && !SettingsCategory.general.needsSaveButton
-          && !SettingsCategory.hotkeys.needsSaveButton,
+          && !SettingsCategory.data.needsSaveButton,
           "ui save button only translation settings")
     check(SidebarPage.memory.isPersonalization
           && SidebarPage.soul.isPersonalization
@@ -1416,7 +1421,7 @@ do {
           "ui drilldown four metrics")
     // 记忆页四步与候选去向文案
     check(MemoryFlow.steps.count == 2
-          && MemoryFlow.steps[0].contains("今日复习")
+          && !MemoryFlow.steps.joined().contains("复习")
           && MemoryFlow.moreTitle.contains("管理记忆"),
           "ui memory flow two steps plus more")
     check(MemoryFlow.candidateDestination.contains("已记住的译法"),
@@ -2151,20 +2156,10 @@ check(!ReviewEligibility.isEligible(lemma: "成功", kind: "word"), "p3i review 
 check(LanguageDirection.resolve(detected: "ja", preferredSource: "auto", preferredTarget: "auto").target == "zh", "p3i ja auto to zh")
 check(LanguageDirection.resolve(detected: "fr", preferredSource: "auto", preferredTarget: "ja").target == "ja", "p3i fr fixed ja")
 check(LanguageDirection.resolve(detected: "ko", preferredSource: "auto", preferredTarget: "ko").target == "zh", "p3i same target flips zh")
-// p3k 今日复习显隐判定：默认关、关时整段隐藏、开时全显
-check(!ReviewVisibility.shouldShow(stored: nil)
-      && !ReviewVisibility.shouldShow(stored: false)
-      && ReviewVisibility.shouldShow(stored: true),
-      "p3k review visibility default off")
-check(ReviewVisibility.elements(stored: nil)
-        == ReviewVisibility.Elements(reviewSection: false,
-                                     addReviewEntry: false,
-                                     dueReviewEntry: false)
-      && ReviewVisibility.elements(stored: false).reviewSection == false
-      && ReviewVisibility.elements(stored: true)
-        == ReviewVisibility.Elements(reviewSection: true,
-                                     addReviewEntry: true,
-                                     dueReviewEntry: true),
-      "p3k review elements hidden when off shown when on")
+// p3k 复习功能全去掉：导航无复习/记忆设置项（底层数据不删，
+// ReviewEligibility 等数据层逻辑保留，见上）
+check(!SidebarPage.allCases.map(\.title).joined().contains("复习")
+      && !SettingsCategory.allCases.map(\.title).joined().contains("记忆"),
+      "p3k no review or memory settings nav item")
 print(failures == 0 ? "ALL PASS" : "\(failures) FAILURES")
 exit(failures == 0 ? 0 : 1)

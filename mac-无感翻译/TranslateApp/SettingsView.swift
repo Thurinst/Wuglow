@@ -96,16 +96,12 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
 
     // MARK: 快捷键
     private var hotkeyButtons: [HotkeyRecordButton] = []
-    // 本地记忆三开关：采集/检索真实生效；AI 辅助规划中，禁用不伪装
-    private let showReviewSwitch = DesignSystem.ProtoSwitch()
+    // p3k 记忆与隐私内嵌「我的记忆」页，设置页不再有记忆开关
     private var settingsCards: [(SettingsCategory, NSView)] = []
     private var pageTitleView: NSView?
     private var pageDescLabel: NSTextField?
     private var saveButtonRow: NSView?
     private(set) var currentCategory: SettingsCategory = .general
-    private let memoryCollectSwitch = DesignSystem.ProtoSwitch()
-    private let memoryRetrievalSwitch = DesignSystem.ProtoSwitch()
-    private let aiAssistSwitch = DesignSystem.ProtoSwitch()
     private var rootView: NSView?
     // 钥匙串惰性读取（下一批）：打开/构建设置页不读机密，字段先空着；
     // 只有用户输入（dirty）或点「显示/编辑」异步读回后改动才保存，
@@ -319,15 +315,6 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         for f in [cloudServerField, cloudEmailField, cloudPasswordField] {
             DesignSystem.flexibleWidth(f, preferred: 340)
         }
-        showReviewSwitch.target = self
-        showReviewSwitch.action = #selector(toggleShowReview)
-        memoryCollectSwitch.target = self
-        memoryCollectSwitch.action = #selector(toggleMemoryCollect)
-        memoryRetrievalSwitch.target = self
-        memoryRetrievalSwitch.action = #selector(toggleMemoryRetrieval)
-        aiAssistSwitch.isEnabled = false
-        aiAssistSwitch.state = .off
-
         voiceSelectionPopup.target = self
         voiceSelectionPopup.action = #selector(saveAll)
         DesignSystem.flexibleWidth(voiceSelectionPopup, preferred: 340)
@@ -406,31 +393,9 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             hotkeyViews.append(setRow(action.title, "", button))
         }
 
-        // ---- 卡片分组：顺序按原型 demo（机主 2026-12-27 重发文件核对）----
-        // 划词触发 / 翻译服务（API）/ 朗读 / 本地自动记忆 / 记忆三开关 /
-        // AI 辅助记忆（独立区域，规划中）/ 记忆与隐私（其他）/ 快捷键。
-        // 原型没有的真实功能（启动与行为等）保留在对应卡后段或末尾，
-        // 不删功能、不伪装规划中。
-        let aiAuthBtn = DesignSystem.protoButton(
-            "查看首次授权说明", small: true, target: self,
-            action: #selector(showAIPlannedInfo))
-        let aiOrganizeBtn = DesignSystem.protoButton(
-            "立即整理（规划中）", small: true, target: self,
-            action: #selector(showAIPlannedInfo))
-        aiOrganizeBtn.isEnabled = false
-        let aiLogBtn = DesignSystem.protoButton(
-            "查看整理记录", small: true, target: self,
-            action: #selector(showAIPlannedInfo))
-        aiLogBtn.isEnabled = false
-        let aiRevokeBtn = DesignSystem.protoButton(
-            "撤销授权", small: true, target: self,
-            action: #selector(showAIPlannedInfo))
-        aiRevokeBtn.isEnabled = false
-        let manageExcludedBtn = DesignSystem.protoButton(
-            "管理名单", small: true, target: self,
-            action: #selector(manageExcludedApps))
-        let deleteDataBtn = GuardedDeleteButton(title: "删除…")
-        deleteDataBtn.onConfirm = { [weak self] in self?.deleteAllData() }
+        // ---- 卡片分组（p3k 定版）----
+        // 通用：通用 + 划词触发两卡 + 快捷键；翻译服务：API + 朗读；
+        // 数据与备份；账户与同步。记忆与隐私内嵌「我的记忆」页。
         let cards: [NSView] = [
             // 通用归一起：开机自启/自动更新/状态栏名称（p2q 机主：开关分类、
             // 开机启动不要沉底）
@@ -472,6 +437,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
                 hint("划词翻译需要系统权限：系统设置 → 隐私与安全性 → "
                      + "辅助功能，添加「无感翻译」并允许。"),
             ]),
+            settingsCard("快捷键", hotkeyViews),
             settingsCard("翻译服务（API）", [
                 row("DeepSeek Key：", deepSeekKeyField),
                 hint("未添加 Key：朗读「音色选择」中 DeepSeek 海星/暗潮"
@@ -514,79 +480,6 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
                            target: self, action: #selector(clearTTSCache))),
                 ttsCacheLabel,
                 speechStatusLabel,
-            ]),
-            settingsCard("本地自动记忆", badge: "运行中 · 默认开", [
-                DesignSystem.mutedTextLabel(
-                    "基础记忆由本机代码按规则整理查询、朗读与纠错，离线可用、"
-                    + "不依赖 AI、不联网、数据不离机。不开 AI 也有完整本地记忆；"
-                    + "AI 辅助只是可选的整理增强。采集开关关闭时不再写入新行为，"
-                    + "已有记忆保留。"),
-            ]),
-            settingsCard("记忆三开关（彼此独立）", [
-                setRow("显示今日复习", "默认关。关：记忆页不展示复习区（记录照常）；开：显示英文词/短语复习。", showReviewSwitch),
-                setRow("记忆采集",
-                       "决定翻译/朗读/纠错行为是否写入本地记忆。关闭：不再记录"
-                       + "新行为，已有记忆保留，翻译照常发送与返回"
-                       + "（关采集 ≠ 不发送翻译请求）。",
-                       memoryCollectSwitch),
-                setRow("记忆检索与应用",
-                       "决定已有记忆是否被检索并用于选义、提示与导出。关闭："
-                       + "记忆仍保存在本地，但不参与翻译；导出 .md 只生成说明、"
-                       + "不导出词条。",
-                       memoryRetrievalSwitch),
-                setRow("AI 辅助记忆",
-                       "规划中 · 原型，尚未实现，默认关。开启须先看首次授权说明；"
-                       + "关闭立即停止新的 AI 分析、不删除已有记忆。"
-                       + "关 AI 辅助 ≠ 关 AI 翻译；关 AI 辅助 ≠ 关本地记忆。",
-                       aiAssistSwitch),
-                hint("采集开 · 检索与应用开 · AI 辅助关（默认组合）"),
-                hint("• 采集开 + 检索开 + AI 关（默认）：本地自动记忆完整工作，"
-                     + "离线可用，无数据因记忆离机。"),
-                hint("• 采集开 + 检索开 + AI 开：本地照常；AI 按节奏整理并产出"
-                     + "待确认建议，确认后才生效。（AI 辅助规划中）"),
-                hint("• 采集关 + 检索开 + AI 关：只用已有记忆，不再学新东西。"),
-                hint("• 采集开 + 检索关 + AI 关：继续记录但不应用，适合排查"
-                     + "是不是记忆影响了译法。"),
-                hint("• 采集关 + 检索关 + AI 开：AI 无新输入、只能整理已有存量，"
-                     + "不会持续学习。（AI 辅助规划中）"),
-            ]),
-            settingsCard("AI 辅助记忆（独立区域）", badge: "规划中 · 原型",
-                         planned: true, [
-                setRow("模型状态",
-                       "规划中，尚未实现。尚未配置 AI 模型：开启前请先在上方"
-                       + "「翻译服务（API）」配置；未配置时基础（本地）记忆"
-                       + "照常工作，不受影响。已关闭 · 默认关。",
-                       aiAuthBtn),
-                hint("未开启。首次开启会逐项说明模型服务商、发送数据、是否离机、"
-                     + "费用、保存与生效、取消方式，确认后才开启。"),
-                hint("整理节奏：累积足够新行为、空闲时、手动「立即整理」或"
-                     + "纠错后达到阈值才整理，不会每次翻译都调用 AI。"),
-                aiOrganizeBtn,
-                DesignSystem.cardTitle("隐私与数据边界"),
-                hint("最小数据：只发送整理所需的最小摘要（词条、计数、语境标签、"
-                     + "已有译法）。不默认上传完整翻译历史、私人文本原文、"
-                     + "敏感 App 内容或整个记忆库；敏感 App 排除名单内的内容"
-                     + "不采集、不发送、不进入整理输入。凡数据离机，授权说明会"
-                     + "写明去向服务商；本地自动记忆不离机。"),
-                setRow("整理记录",
-                       "每次整理的时间、触发方式、发送数据类别、结果或失败原因"
-                       + "都可查看。（规划中）",
-                       aiLogBtn),
-                setRow("撤销 AI 授权",
-                       "立即停止后续 AI 分析；不删除已有记忆与待确认建议；"
-                       + "再次开启需重新走授权说明。单条建议可在记忆页拒绝/撤销。"
-                       + "（规划中）",
-                       aiRevokeBtn),
-            ]),
-            settingsCard("记忆与隐私（其他）", [
-                setRow("敏感 App 排除名单",
-                       "名单内 App 复制不触发、不发送、不写入任何持久化，"
-                       + "也不进入 AI 整理输入",
-                       manageExcludedBtn),
-                setRow("删除数据",
-                       "删词条 / 删历史 / 清空记忆。点击删除弹确认弹窗，确认才"
-                       + "执行，级联并同步 .md。关闭任一开关都不等于删除。",
-                       deleteDataBtn),
             ]),
             settingsCard("备份与恢复", [
                 setRow("导出备份",
@@ -666,14 +559,13 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
                            action: #selector(cloudDeleteAccount))),
                 cloudStatusLabel,
             ]),
-            settingsCard("快捷键", hotkeyViews),
         ]
 
-        // p3j 设置信息架构：分类拆到左导航子项，本页一次只看一类；
-        // 设置入口（通用）只显示通用卡，不再有顶部分类条。
+        // p3k 设置信息架构：左导航四个同级大项，本页一次只看一类。
+        // 通用=通用/划词触发×2/快捷键，翻译服务=API/朗读。
         let cardCategories: [SettingsCategory] = [
-            .general, .selection, .selection, .translation, .speech,
-            .memory, .memory, .memory, .memory, .data, .account, .hotkeys]
+            .general, .general, .general, .general,
+            .translation, .translation, .data, .account]
         settingsCards = Array(zip(cardCategories, cards))
         let saveBtn = DesignSystem.protoButton(
             "保存 Key 与服务设置", primary: true, target: self,
@@ -771,54 +663,6 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         speechStatusLabel.stringValue =
             "已清除 \(removed) 段缓存音频，下次朗读将重新合成。"
     }
-
-    /// AI 辅助记忆规划中：只说明，不伪装已实现、不发请求
-    @objc private func showAIPlannedInfo() {
-        let alert = NSAlert()
-        alert.messageText = "AI 辅助记忆（规划中）"
-        alert.informativeText = "尚未实现，默认关。本地自动记忆照常工作、"
-            + "离线可用。开启前会逐项说明模型服务商、发送数据、是否离机、"
-            + "费用、保存与生效、取消方式，确认后才开启。"
-        alert.runModal()
-    }
-
-    /// 敏感 App 排除名单：查看当前名单并添加（真实写入，与记忆页同一名单）
-    @objc private func manageExcludedApps() {
-        let current = DataLayer.shared.memoryService?.settings.excludedApps
-            .sorted() ?? []
-        let alert = NSAlert()
-        alert.messageText = "敏感 App 排除名单"
-        alert.informativeText = current.isEmpty
-            ? "当前名单为空。输入要排除的 App bundle id 后点「添加排除」："
-              + "此后在该 App 中复制不自动翻译、不记录，并删除已记录的该 App 事件。"
-            : "已排除：\(current.joined(separator: ", "))\n"
-              + "输入新的 App bundle id 后点「添加排除」。"
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
-        field.placeholderString = "如 com.example.app"
-        let fieldBox = DesignSystem.fieldContainer(field)
-        fieldBox.translatesAutoresizingMaskIntoConstraints = true
-        fieldBox.frame = NSRect(x: 0, y: 0, width: 320, height: 30)
-        alert.accessoryView = fieldBox
-        alert.addButton(withTitle: "添加排除")
-        alert.addButton(withTitle: "取消")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let app = field.stringValue
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !app.isEmpty else { return }
-        DispatchQueue.global(qos: .utility).async {
-            try? DataLayer.shared.memoryService?.addExcludedApp(app)
-        }
-    }
-
-    /// 删除数据：原位按钮点击弹确认弹窗（GuardedDeleteButton），
-    /// 确认后清空记忆并同步 .md；无锁、无连点解锁
-    private func deleteAllData() {
-        DispatchQueue.global(qos: .utility).async {
-            try? DataLayer.shared.memoryService?.deleteAllMemory()
-            _ = DataLayer.shared.exportMemoryMarkdown()
-        }
-    }
-
 
     // MARK: 账户与云同步（阶段 E）
 
@@ -1228,25 +1072,6 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         }
     }
 
-    @objc private func toggleShowReview() {
-        TranslateSettings.shared.showReview = showReviewSwitch.state == .on
-        NotificationCenter.default.post(
-            name: Notification.Name("wuglow.showReviewChanged"), object: nil)
-    }
-    @objc private func toggleMemoryCollect() {
-        let on = memoryCollectSwitch.state == .on
-        DispatchQueue.global(qos: .utility).async {
-            try? DataLayer.shared.memoryService?.settings.setCollectEnabled(on)
-        }
-    }
-
-    @objc private func toggleMemoryRetrieval() {
-        let on = memoryRetrievalSwitch.state == .on
-        DispatchQueue.global(qos: .utility).async {
-            try? DataLayer.shared.memoryService?.settings.setRetrievalEnabled(on)
-        }
-    }
-
     /// 左导航切到某设置分类时调用：只显该类卡片，标题/说明随类变，
     /// 保存按钮只在翻译服务页出现（其余开关/下拉/快捷键立即生效）。
     func showCategory(_ cat: SettingsCategory) {
@@ -1263,14 +1088,10 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     }
     private static func categoryDescription(_ cat: SettingsCategory) -> String {
         switch cat {
-        case .general: return "开机自启与状态栏显示。其余设置在左导航「设置」分组下分开。"
-        case .selection: return "划词触发方式、弹窗呈现与历史记录，改完立即生效。"
-        case .translation: return "翻译引擎、Key、接口地址与目标语言；改完点右下按钮保存。"
-        case .speech: return "朗读音色选择与自动朗读，改完立即生效。"
-        case .memory: return "本地记忆开关与隐私边界，彼此独立，关采集不等于不发送。"
+        case .general: return "开机自启、状态栏显示、快捷键与划词触发方式，改完立即生效。"
+        case .translation: return "翻译引擎、Key、接口地址、目标语言与朗读音色选择；Key 等改完点右下按钮保存。"
         case .data: return "完整备份导出、导入恢复与回滚点，不登录也能用。"
         case .account: return "可选的邮箱账户与云同步；未配置服务器不发送任何数据。"
-        case .hotkeys: return "点一下按钮，再按组合键即可修改，立即生效。"
         }
     }
     // MARK: 读写
@@ -1300,11 +1121,6 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         deepLCheck.state = s.isEngineEnabled(.deepL) ? .on : .off
         aiCheck.state = s.isEngineEnabled(.openAI) ? .on : .off
         for b in hotkeyButtons { b.updateTitle() }
-        showReviewSwitch.state = TranslateSettings.shared.showReview ? .on : .off
-        if let settings = DataLayer.shared.memoryService?.settings {
-            memoryCollectSwitch.state = settings.collectEnabled ? .on : .off
-            memoryRetrievalSwitch.state = settings.retrievalEnabled ? .on : .off
-        }
         updateFieldVisibility()
         refreshTTSCacheLabel()
         refreshCloudStatus()

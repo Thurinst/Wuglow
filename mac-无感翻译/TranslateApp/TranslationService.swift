@@ -201,11 +201,7 @@ final class TranslateSettings: @unchecked Sendable {
         get { d.string(forKey: "speechEngine") == "deepseek" ? "deepseek" : "system" }
         set { d.set(newValue == "deepseek" ? "deepseek" : "system", forKey: "speechEngine") }
     }
-    /// p3i 今日复习展示总开关，默认关（记录照常，只控制记忆页展示）
-    var showReview: Bool {
-        get { d.bool(forKey: "showReview") }
-        set { d.set(newValue, forKey: "showReview") }
-    }
+    // p3k 复习功能全去掉：旧 showReview 偏好键保留存储兼容，不再生效。
     /// DeepSeek TTS 音色：stella=女声（默认）/ tide=男声，中英文共用同一音色。
     var deepSeekVoice: String {
         get { d.string(forKey: "deepSeekVoice") == "tide" ? "tide" : "stella" }

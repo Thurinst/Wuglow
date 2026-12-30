@@ -1033,7 +1033,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
 
         var navViews: [NSView] = []
         // 原型导航分组：翻译 / 统计 / AI 个性化 / 设置
-        let groupOf: [SidebarPage: String] = [.translate: "翻译", .statistics: "统计", .memory: "AI 个性化", .settings: "设置"] // p3j 设置子项紧随通用
+        let groupOf: [SidebarPage: String] = [.translate: "翻译", .statistics: "统计", .memory: "AI 个性化", .settings: "设置"] // p3k 设置四项同级大项紧随通用
         for page in SidebarPage.allCases {
             if let g = groupOf[page] {
                 // 分组标题：11 粗体 faint、字距 0.8、左内距 10（原型 .grp）
