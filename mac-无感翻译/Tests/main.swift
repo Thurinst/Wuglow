@@ -1374,7 +1374,7 @@ do {
           && VoiceSelection.system.storedEngine == "system",
           "p3k voice selection maps stored prefs")
 
-    check(SidebarPage.allCases.count == 12, "p3k sidebar pages settings four peers")
+    check(SidebarPage.allCases.count == 11, "p3k sidebar pages settings four peers")
     check(SettingsCategory.allCases == [.general, .translation, .data, .account]
           && SidebarPage.settings.settingsCategory == .general
           && SidebarPage.translationSettings.settingsCategory == .translation
@@ -1390,7 +1390,7 @@ do {
           && !SettingsCategory.data.needsSaveButton,
           "ui save button only translation settings")
     check(SidebarPage.memory.isPersonalization
-          && SidebarPage.soul.isPersonalization
+          && SidebarPage.memory.title == "记忆与灵魂"
           && SidebarPage.identity.isPersonalization
           && !SidebarPage.translate.isPersonalization,
           "ui sidebar personalization group")
@@ -2158,6 +2158,14 @@ check(LanguageDirection.resolve(detected: "fr", preferredSource: "auto", preferr
 check(LanguageDirection.resolve(detected: "ko", preferredSource: "auto", preferredTarget: "ko").target == "zh", "p3i same target flips zh")
 // p3k 复习功能全去掉：导航无复习/记忆设置项（底层数据不删，
 // ReviewEligibility 等数据层逻辑保留，见上）
+check(MemoryDegree.level(termCount: 0, eventCount: 0) == "暂无记忆"
+      && MemoryDegree.level(termCount: 3, eventCount: 20) == "初步形成"
+      && MemoryDegree.level(termCount: 30, eventCount: 200) == "成长中"
+      && MemoryDegree.level(termCount: 100, eventCount: 900) == "较丰富"
+      && MemoryDegree.level(termCount: 500, eventCount: 5000) == "丰富"
+      && MemoryDegree.summary(termCount: 30, eventCount: 200)
+        .contains("30 个词条"),
+      "p3k memory degree graded by real counts")
 check(!SidebarPage.allCases.map(\.title).joined().contains("复习")
       && !SettingsCategory.allCases.map(\.title).joined().contains("记忆"),
       "p3k no review or memory settings nav item")

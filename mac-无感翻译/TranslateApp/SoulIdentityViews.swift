@@ -193,7 +193,7 @@ final class SoulPageView: NSView {
         let learnCard = protoCard("学习与提醒",
                                   Self.switchFields.map { switchRow($0) } + [
             DesignSystem.mutedTextLabel(
-                "复习提醒与待确认提醒在记忆页处理；推断记忆确认前不生效。"),
+                "待确认提醒在记忆页处理；推断记忆确认前不生效。"),
         ])
         let previewCard = protoCard("效果预览", [
             previewLabel,
@@ -236,7 +236,7 @@ final class SoulPageView: NSView {
 
         let body = NSStackView(views: [grid, btnRow, statusLabel])
         let page = scrollingPage(
-            title: pageTitle(SidebarPage.soul.title, badge: "代码已实现，真机未验"),
+            title: pageTitle("人设（灵魂）", badge: "代码已实现，真机未验"),
             desc: "灵魂 = 它怎么说话、怎么在几个译法之间取舍。不用写提示词，"
                 + "下面每一项都是大白话，改完立刻预览效果。对应导出文件 STYLE.md。",
             body: body)
@@ -863,5 +863,208 @@ final class FeaturePageView: NSView {
         statusLabel.stringValue = AXIsProcessTrusted()
             ? "辅助功能权限已开启。"
             : "辅助功能权限未开启：请到系统设置 → 隐私与安全性 → 辅助功能中勾选无感翻译。"
+    }
+}
+
+// MARK: 人设 / 记忆双卡（p3k）
+
+/// 渐变卡：红（人设）/ 蓝（记忆），整卡可点进详情。
+private final class GradientCardView: NSView {
+    var onClick: (() -> Void)?
+    var isSelectedCard = false { didSet { needsDisplay = true } }
+    private let colors: [NSColor]
+    init(colors: [NSColor]) {
+        self.colors = colors
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) 未实现") }
+    override func draw(_ dirtyRect: NSRect) {
+        let r = bounds.insetBy(dx: 1, dy: 1)
+        let path = NSBezierPath(roundedRect: r, xRadius: 18, yRadius: 18)
+        NSGradient(colors: colors)?.draw(in: path, angle: -35)
+        if isSelectedCard {
+            NSColor.white.withAlphaComponent(0.95).setStroke()
+            path.lineWidth = 2.5
+            path.stroke()
+        }
+    }
+    override func mouseDown(with event: NSEvent) { onClick?() }
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+}
+
+private func cardLabel(_ text: String, size: CGFloat,
+                       weight: NSFont.Weight = .regular) -> NSTextField {
+    let label = NSTextField(labelWithString: text)
+    label.font = .systemFont(ofSize: size, weight: weight)
+    label.textColor = .white
+    label.lineBreakMode = .byWordWrapping
+    label.maximumNumberOfLines = 2
+    label.translatesAutoresizingMaskIntoConstraints = false
+    label.setContentCompressionResistancePriority(.defaultLow,
+                                                  for: .horizontal)
+    return label
+}
+
+/// 记忆与灵魂页：顶部人设（红）/ 记忆（蓝）双卡，点卡进详情；
+/// 详情内保留原灵魂设置与记忆页全部功能。记忆程度与更新时间
+/// 取真实记忆条目/事件数据，无数据如实显示。
+final class PersonaMemoryPageView: NSView {
+    private let memoryContent: NSView
+    private var soulContent: SoulPageView?
+    private let detailContainer = NSView()
+    private let personaCard = GradientCardView(colors: [
+        NSColor(calibratedRed: 1.00, green: 0.36, blue: 0.38, alpha: 1),
+        NSColor(calibratedRed: 0.78, green: 0.10, blue: 0.24, alpha: 1),
+    ])
+    private let memoryCard = GradientCardView(colors: [
+        NSColor(calibratedRed: 0.24, green: 0.52, blue: 0.98, alpha: 1),
+        NSColor(calibratedRed: 0.10, green: 0.28, blue: 0.82, alpha: 1),
+    ])
+    private let personaSubtitle = cardLabel("", size: 12.5)
+    private let personaFooter = cardLabel("", size: 11.5)
+    private let memorySubtitle = cardLabel("记忆程度：加载中…", size: 12.5)
+    private let memoryFooter = cardLabel("", size: 11.5)
+    private var showingPersona = false
+
+    init(memoryContent: NSView) {
+        self.memoryContent = memoryContent
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        build()
+        select(persona: false)
+        refreshCards()
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) 未实现") }
+
+    private func fillCard(_ card: GradientCardView, symbol: String,
+                          title: String, subtitle: NSTextField,
+                          footer: NSTextField) {
+        let icon = NSImageView()
+        icon.image = NSImage(systemSymbolName: symbol,
+                             accessibilityDescription: title)
+        icon.symbolConfiguration = NSImage.SymbolConfiguration(
+            pointSize: 34, weight: .semibold)
+        icon.contentTintColor = .white
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        let titleLabel = cardLabel(title, size: 21, weight: .bold)
+        let stack = NSStackView(views: [icon, titleLabel, subtitle, footer])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 5
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(
+                equalTo: card.leadingAnchor, constant: 18),
+            stack.trailingAnchor.constraint(
+                equalTo: card.trailingAnchor, constant: -18),
+            stack.topAnchor.constraint(
+                equalTo: card.topAnchor, constant: 16),
+            stack.bottomAnchor.constraint(
+                lessThanOrEqualTo: card.bottomAnchor, constant: -14),
+        ])
+    }
+
+    private func build() {
+        fillCard(personaCard, symbol: "person.crop.circle.fill",
+                 title: "人设", subtitle: personaSubtitle,
+                 footer: personaFooter)
+        fillCard(memoryCard, symbol: "brain.head.profile",
+                 title: "记忆", subtitle: memorySubtitle,
+                 footer: memoryFooter)
+        personaCard.onClick = { [weak self] in self?.select(persona: true) }
+        memoryCard.onClick = { [weak self] in self?.select(persona: false) }
+        let header = NSStackView(views: [personaCard, memoryCard])
+        header.orientation = .horizontal
+        header.distribution = .fillEqually
+        header.spacing = 16
+        header.translatesAutoresizingMaskIntoConstraints = false
+        detailContainer.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(header)
+        addSubview(detailContainer)
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(
+                equalTo: topAnchor, constant: 20),
+            header.leadingAnchor.constraint(
+                equalTo: leadingAnchor, constant: 30),
+            header.trailingAnchor.constraint(
+                equalTo: trailingAnchor, constant: -30),
+            header.heightAnchor.constraint(equalToConstant: 150),
+            detailContainer.topAnchor.constraint(
+                equalTo: header.bottomAnchor, constant: 8),
+            detailContainer.leadingAnchor.constraint(
+                equalTo: leadingAnchor),
+            detailContainer.trailingAnchor.constraint(
+                equalTo: trailingAnchor),
+            detailContainer.bottomAnchor.constraint(
+                equalTo: bottomAnchor),
+        ])
+        pin(memoryContent, in: detailContainer)
+    }
+
+    private func select(persona: Bool) {
+        showingPersona = persona
+        personaCard.isSelectedCard = persona
+        memoryCard.isSelectedCard = !persona
+        if persona {
+            if soulContent == nil {
+                let soul = SoulPageView()
+                soulContent = soul
+                pin(soul, in: detailContainer)
+            }
+            soulContent?.isHidden = false
+            memoryContent.isHidden = true
+        } else {
+            soulContent?.isHidden = true
+            memoryContent.isHidden = false
+        }
+        refreshCards()
+    }
+
+    /// 刷新双卡真实数据：人设取当前 Soul 偏好；记忆程度/更新时间
+    /// 取全时记忆画像（词条数/事件数/最近事件时间），无数据如实显示。
+    func refreshCards() {
+        let prefs = SoulPreferences.current
+        let customized = prefs != SoulPreferences.default
+        personaSubtitle.stringValue = customized
+            ? "已设置人设：\(prefs.previewText)"
+            : "已设置人设：默认人设（\(prefs.previewText)）"
+        personaFooter.stringValue = showingPersona
+            ? "正在查看人设详情" : "点此查看 / 修改人设"
+        memoryFooter.stringValue = showingPersona
+            ? "点此查看记忆详情" : "正在查看记忆详情"
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let profile = DataLayer.shared.memoryQuery?
+                .profile(windowDays: nil)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                guard let profile else {
+                    self.memorySubtitle.stringValue =
+                        "记忆程度：暂无数据（记忆服务未就绪）"
+                    return
+                }
+                if profile.evidenceSummary == "记忆检索已关闭" {
+                    self.memorySubtitle.stringValue =
+                        "记忆程度：记忆检索已关闭，开启后显示"
+                    return
+                }
+                let updated: String
+                if let date = profile.lastUpdated {
+                    let fmt = DateFormatter()
+                    fmt.dateFormat = "yyyy-MM-dd HH:mm"
+                    updated = "更新于 \(fmt.string(from: date))"
+                } else {
+                    updated = "暂无更新记录"
+                }
+                self.memorySubtitle.stringValue =
+                    MemoryDegree.summary(termCount: profile.termCount,
+                                         eventCount: profile.eventCount)
+                    + "\n" + updated
+            }
+        }
     }
 }

@@ -27,7 +27,7 @@ enum SettingsCategory: String, CaseIterable {
 }
 
 enum SidebarPage: String, CaseIterable {
-    case translate, popup, screenshot, statistics, memory, soul, identity
+    case translate, popup, screenshot, statistics, memory, identity
     case settings, translationSettings, dataSettings, accountSettings, about
     /// 原型 9 页 + 设置大项 3 个（翻译服务/数据与备份/账户与同步）
 
@@ -37,8 +37,7 @@ enum SidebarPage: String, CaseIterable {
         case .popup: return "划词弹窗"
         case .screenshot: return "截图翻译"
         case .statistics: return "使用统计"
-        case .memory: return "我的记忆"
-        case .soul: return "Wuglow 的灵魂"
+        case .memory: return "记忆与灵魂"
         case .identity: return "产品身份"
         case .settings: return "通用"
         case .translationSettings: return "翻译服务"
@@ -55,8 +54,7 @@ enum SidebarPage: String, CaseIterable {
         case .popup: return "cursorarrow"
         case .screenshot: return "viewfinder"
         case .statistics: return "chart.bar"
-        case .memory: return "cylinder.split.1x2"
-        case .soul: return "sparkles"
+        case .memory: return "sparkles"
         case .identity: return "person.text.rectangle"
         case .settings: return "slider.horizontal.3"
         case .translationSettings: return "globe"
@@ -81,7 +79,7 @@ enum SidebarPage: String, CaseIterable {
 
     /// AI 个性化分组（记忆/灵魂/身份），侧边栏以分组标题呈现
     var isPersonalization: Bool {
-        self == .memory || self == .soul || self == .identity
+        self == .memory || self == .identity
     }
 
     /// p3c 强修：主窗口最小宽高，内容页不得把窗口缩到窄窗。
@@ -380,6 +378,22 @@ enum StatisticsDrilldown: String, CaseIterable {
 struct DrilldownRow: Equatable {
     var text: String
     var detail: String
+}
+
+/// 记忆程度分级（p3k 人设/记忆双卡）：按真实记忆条目与事件量
+/// 分级，不编造；无数据如实显示「暂无记忆」。
+enum MemoryDegree {
+    static func level(termCount: Int64, eventCount: Int64) -> String {
+        if termCount <= 0 && eventCount <= 0 { return "暂无记忆" }
+        if termCount < 10 { return "初步形成" }
+        if termCount < 50 { return "成长中" }
+        if termCount < 200 { return "较丰富" }
+        return "丰富"
+    }
+    static func summary(termCount: Int64, eventCount: Int64) -> String {
+        "记忆程度：\(level(termCount: termCount, eventCount: eventCount))"
+            + " · \(termCount) 个词条 · \(eventCount) 个事件"
+    }
 }
 
 // MARK: Soul 可调偏好（大白话设置项 ↔ 底层规则映射）

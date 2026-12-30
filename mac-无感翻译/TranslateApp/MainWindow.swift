@@ -304,6 +304,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     private var isTranslating = false
     private var statisticsWC: StatisticsWindowController?
     private var memoryWC: MemoryPanelWindowController?
+    private var personaMemoryView: PersonaMemoryPageView?
     private var settingsWC: SettingsWindowController?
     // 侧边栏壳（UI 重构）：导航 + 页面容器，翻译页为原历史+工作台
     private var currentPage: SidebarPage = .translate
@@ -1275,7 +1276,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         // 演示类页面每次重建：缓存页重挂后 stack 帧失效会重叠
         // （划词页切回截图页按钮卡片压演示区，p2l 真机）。
         if page == .popup || page == .screenshot || page == .about
-            || page == .soul || page == .identity {
+            || page == .identity {
             embeddedPages[page] = nil
         }
         if embeddedPages[page] == nil {
@@ -1289,12 +1290,17 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
                 }
                 view = statisticsWC?.embeddableContentView ?? NSView()
             case .memory:
+                // p3k 记忆与灵魂双卡页：人设/记忆卡点进详情，
+                // 详情内保留原灵魂设置与记忆页全部功能
                 if memoryWC == nil {
                     memoryWC = MemoryPanelWindowController()
                 }
-                view = memoryWC?.embeddableContentView ?? NSView()
-            case .soul:
-                view = SoulPageView()
+                if personaMemoryView == nil {
+                    personaMemoryView = PersonaMemoryPageView(
+                        memoryContent: memoryWC?.embeddableContentView
+                            ?? NSView())
+                }
+                view = personaMemoryView ?? NSView()
             case .identity:
                 view = IdentityPageView()
             case .popup:
@@ -1337,7 +1343,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         switch page {
         case .translate: updateEngineHint()
         case .statistics: statisticsWC?.refresh()
-        case .memory: memoryWC?.refresh()
+        case .memory: memoryWC?.refresh(); personaMemoryView?.refreshCards()
         default:
             if let cat = page.settingsCategory {
                 settingsWC?.showCategory(cat)
