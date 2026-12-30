@@ -450,25 +450,40 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         let historyToolbar = NSStackView(views: [historyFavButton, historySpeakButton, historyCopyButton, historyDeleteButton, historyExportButton, historyClearButton])
         historyToolbar.orientation = .horizontal
         historyToolbar.alignment = .centerY
-        historyToolbar.distribution = .equalSpacing
-        historyToolbar.spacing = 6
+        historyToolbar.distribution = .fill
+        historyToolbar.spacing = 2
+        historyToolbar.setContentHuggingPriority(.required, for: .horizontal)
         historyToolbar.translatesAutoresizingMaskIntoConstraints = false
 
-        // 原型历史底部行：共 N 条 · ☆收藏 ♪朗读 ⧉复制（N 为真实总条数）
+        // p3m 历史底部栏单行：左「共 N 条」右图标组，上加分隔线，
+        // 不再图标行+图例文字两行挤在底部（图例与图标 tooltip 重复）
         historyCountLabel.font = .systemFont(ofSize: 12.5)
         historyCountLabel.textColor = DesignSystem.faintText
         historyCountLabel.lineBreakMode = .byTruncatingTail
         historyCountLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        historyCountLabel.setContentHuggingPriority(.required, for: .horizontal)
         historyCountLabel.translatesAutoresizingMaskIntoConstraints = false
+        let historyDivider = NSBox()
+        historyDivider.boxType = .separator
+        historyDivider.translatesAutoresizingMaskIntoConstraints = false
+        let historyBottomSpacer = NSView()
+        historyBottomSpacer.translatesAutoresizingMaskIntoConstraints = false
+        historyBottomSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let historyBottomBar = NSStackView(views: [historyCountLabel, historyBottomSpacer, historyToolbar])
+        historyBottomBar.orientation = .horizontal
+        historyBottomBar.alignment = .centerY
+        historyBottomBar.spacing = 8
+        historyBottomBar.translatesAutoresizingMaskIntoConstraints = false
+        historyBottomBar.heightAnchor.constraint(equalToConstant: 36).isActive = true
 
-        let historyStack = NSStackView(views: [searchBox, tableScroll, historyToolbar, historyCountLabel])
+        let historyStack = NSStackView(views: [searchBox, tableScroll, historyDivider, historyBottomBar])
         historyStack.orientation = .vertical
         historyStack.alignment = .leading
         historyStack.spacing = 8
         historyStack.translatesAutoresizingMaskIntoConstraints = false
         historyStack.setCustomSpacing(10, after: searchBox)
-        historyStack.setCustomSpacing(12, after: tableScroll)
-        historyStack.setCustomSpacing(6, after: historyToolbar)
+        historyStack.setCustomSpacing(10, after: tableScroll)
+        historyStack.setCustomSpacing(2, after: historyDivider)
         sidebarView.addSubview(historyStack)
         sidebarView.addSubview(historyEmptyView)
         NSLayoutConstraint.activate([
@@ -478,8 +493,8 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
             historyStack.bottomAnchor.constraint(equalTo: sidebarView.bottomAnchor, constant: -14),
             searchBox.widthAnchor.constraint(equalTo: historyStack.widthAnchor),
             tableScroll.widthAnchor.constraint(equalTo: historyStack.widthAnchor),
-            historyToolbar.widthAnchor.constraint(equalTo: historyStack.widthAnchor),
-            historyCountLabel.widthAnchor.constraint(equalTo: historyStack.widthAnchor),
+            historyDivider.widthAnchor.constraint(equalTo: historyStack.widthAnchor),
+            historyBottomBar.widthAnchor.constraint(equalTo: historyStack.widthAnchor),
             historyEmptyView.centerXAnchor.constraint(equalTo: tableScroll.centerXAnchor),
             historyEmptyView.centerYAnchor.constraint(equalTo: tableScroll.centerYAnchor),
             historyEmptyView.widthAnchor.constraint(lessThanOrEqualTo: tableScroll.widthAnchor, constant: -DesignSystem.space16),
@@ -1694,7 +1709,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         filtered = HistoryStore.shared.search(searchField.stringValue)
         historyTable.reloadData()
         historyCountLabel.stringValue =
-            "共 \(HistoryStore.shared.records.count) 条 · ☆收藏 ♪朗读 ⧉复制"
+            "共 \(HistoryStore.shared.records.count) 条"
         refreshNavBadge()
         updateHistoryEmptyState()
         updateActionButtonStates()
