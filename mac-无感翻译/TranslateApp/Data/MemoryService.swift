@@ -173,6 +173,12 @@ final class MemorySettings {
     private let db: Database
     private(set) var collectEnabled = true
     private(set) var retrievalEnabled = true
+    /// p3n 注入独立开关（规格 §11）：关注入仍可检索查看记忆，
+    /// 但翻译不注入术语/纠错；与检索开关互不替代。默认开。
+    private(set) var injectionEnabled = true
+    /// p3n AI 辅助独立开关：默认关，开启后才允许手动触发 AI
+    /// 生成候选（仍须逐条确认才生效）；关 AI 辅助不影响本地记忆。
+    private(set) var aiAssistEnabled = false
     private(set) var excludedApps: Set<String> = []
     /// 排除名单变化回调（DataLayer 同步主线程快照，供剪贴板前置门读取）
     var onExcludedAppsChanged: ((Set<String>) -> Void)?
@@ -184,12 +190,14 @@ final class MemorySettings {
 
     func reload() {
         let prefs = (try? db.query(
-            "SELECT key, value FROM user_preferences WHERE key IN ('memory_collect_enabled','memory_retrieval_enabled');")) ?? []
+            "SELECT key, value FROM user_preferences WHERE key IN ('memory_collect_enabled','memory_retrieval_enabled','memory_injection_enabled','memory_ai_assist_enabled');")) ?? []
         for row in prefs {
             let on = row["value"]?.stringValue == "1"
             switch row["key"]?.stringValue {
             case "memory_collect_enabled": collectEnabled = on
             case "memory_retrieval_enabled": retrievalEnabled = on
+            case "memory_injection_enabled": injectionEnabled = on
+            case "memory_ai_assist_enabled": aiAssistEnabled = on
             default: break
             }
         }
@@ -206,6 +214,16 @@ final class MemorySettings {
     func setRetrievalEnabled(_ on: Bool) throws {
         retrievalEnabled = on
         try persist("memory_retrieval_enabled", on)
+    }
+
+    func setInjectionEnabled(_ on: Bool) throws {
+        injectionEnabled = on
+        try persist("memory_injection_enabled", on)
+    }
+
+    func setAIAssistEnabled(_ on: Bool) throws {
+        aiAssistEnabled = on
+        try persist("memory_ai_assist_enabled", on)
     }
 
     private func persist(_ key: String, _ on: Bool) throws {
@@ -281,7 +299,7 @@ final class MemoryService {
     func recomputeTerm(_ termID: String, now: Date = Date()) throws {
         let rows = try db.query(
             """
-            SELECT action, trigger, occurred_at, app_context, sentence_hash,
+            SELECT id, action, trigger, occurred_at, app_context, sentence_hash,
                    lemma, lang, form_id, category
             FROM behavior_events WHERE term_id = ? ORDER BY occurred_at ASC;
             """, [.text(termID)])
@@ -303,6 +321,7 @@ final class MemoryService {
         var lastTranslateDay: Date?
         var recentApps = Set<String>()
         var recentContexts = Set<String>()
+        var evidenceIDs: [String: [String]] = [:]
         let cal = Calendar.current
         let weekAgo = now.addingTimeInterval(-7 * 24 * 3600).timeIntervalSince1970
 
@@ -329,6 +348,9 @@ final class MemoryService {
             if at >= weekAgo {
                 if !app.isEmpty { recentApps.insert(app) }
                 recentContexts.insert(contextHash)
+            }
+            if let eid = row["id"]?.stringValue, !eid.isEmpty {
+                evidenceIDs[action, default: []].append(eid)
             }
             switch action {
             case "translate":
@@ -396,6 +418,7 @@ final class MemoryService {
         st.confidence = min(0.85, clamp(0.4 * min(Double(st.distinctDays), 5) / 5
             + 0.3 * min(Double(st.distinctContexts), 4) / 4
             + 0.3 * min(Double(rows.count), 10) / 10))
+        let mastered = isMastered(termID)
         var tags: [String] = []
         if recentApps.count >= 3 || recentContexts.count >= 5 {
             tags.append("high_frequency")
@@ -410,6 +433,11 @@ final class MemoryService {
             tags.append("new_candidate")
         }
         if saved > 0 { tags.append("favorite") }
+        if mastered {
+            // 用户标记已掌握（规格 §14）：不再列难记候选
+            tags.removeAll { $0 == "hard_candidate" }
+            tags.append("user_mastered")
+        }
         st.tags = tags
         st.updatedAt = now
 
@@ -485,6 +513,155 @@ final class MemoryService {
                      .int(ctx.count), .double(ctx.first), .double(ctx.last)])
             }
         }
+        try refreshMemoryPoints(termID: termID, state: st,
+                                crossDayRequeries: crossDayRequeries,
+                                reviewFails: reviewFails,
+                                evidenceIDs: evidenceIDs, now: now)
+    }
+
+    /// L2 记忆点提炼（规格 §3.3/§6）：仅关键事件生成可解释摘要，
+    /// 确定性 ID 幂等 upsert；条件不再成立的点删除，不双轨。
+    /// 候选（candidate:）与用户标记（user_mastered）不在此清理。
+    private func refreshMemoryPoints(
+        termID: String, state st: TermState, crossDayRequeries: Int,
+        reviewFails: Int, evidenceIDs: [String: [String]],
+        now: Date) throws {
+        struct Point { var type: String; var summary: String
+            var epistemic: String; var evidence: [String] }
+        var points: [Point] = []
+        let name = st.lemma.isEmpty ? termID : st.lemma
+        if st.translateCount >= 1 {
+            points.append(Point(
+                type: "first_seen",
+                summary: "首次查询「\(name)」",
+                epistemic: "observed_fact",
+                evidence: Array((evidenceIDs["translate"] ?? []).prefix(1))))
+        }
+        if st.translateCount >= 3 {
+            points.append(Point(
+                type: "repeat_query",
+                summary: "「\(name)」已查询 \(st.translateCount) 次"
+                    + "（\(st.distinctDays) 个独立天）",
+                epistemic: "observed_fact",
+                evidence: Array((evidenceIDs["translate"] ?? []).suffix(5))))
+        }
+        if crossDayRequeries >= 1 {
+            points.append(Point(
+                type: "cross_day_requery",
+                summary: "「\(name)」跨天再查 \(crossDayRequeries) 次"
+                    + "（弱信号，不判定掌握程度）",
+                epistemic: "system_inference",
+                evidence: Array((evidenceIDs["translate"] ?? []).suffix(5))))
+        }
+        if st.saveCount > st.dismissCount {
+            points.append(Point(
+                type: "favorite",
+                summary: "用户收藏了「\(name)」",
+                epistemic: "user_confirmed",
+                evidence: Array((evidenceIDs["save"] ?? []).suffix(3))))
+        }
+        if st.correctCount >= 1 {
+            points.append(Point(
+                type: "correction",
+                summary: "用户纠正过「\(name)」的译法"
+                    + "（\(st.correctCount) 次）",
+                epistemic: "user_correction",
+                evidence: Array((evidenceIDs["correct"] ?? []).suffix(3))))
+        }
+        if reviewFails >= 1 {
+            points.append(Point(
+                type: "review_fail",
+                summary: "「\(name)」回忆未通过 \(reviewFails) 次"
+                    + "（底层记录，复习入口已按机主令移除）",
+                epistemic: "observed_fact",
+                evidence: Array(
+                    (evidenceIDs["review_fail"] ?? []).suffix(3))))
+        }
+        let managed = ["first_seen", "repeat_query", "cross_day_requery",
+                       "favorite", "correction", "review_fail"]
+        let keep = Set(points.map(\.type))
+        for type in managed where !keep.contains(type) {
+            _ = try db.execute(
+                "DELETE FROM memory_points WHERE memory_id = ?;",
+                [.text(Self.memoryPointID(termID: termID, type: type))])
+        }
+        for point in points {
+            let evidenceJSON = (try? JSONSerialization.data(
+                withJSONObject: point.evidence))
+                .flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+            _ = try db.execute(
+                """
+                INSERT INTO memory_points
+                (memory_id, term_id, type, summary, evidence_event_ids,
+                 confidence, epistemic_status, status, created_at,
+                 last_reviewed_at)
+                VALUES(?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
+                ON CONFLICT(memory_id) DO UPDATE SET
+                    summary = excluded.summary,
+                    evidence_event_ids = excluded.evidence_event_ids,
+                    confidence = excluded.confidence,
+                    epistemic_status = excluded.epistemic_status,
+                    status = 'active',
+                    last_reviewed_at = excluded.last_reviewed_at;
+                """,
+                [.text(Self.memoryPointID(termID: termID, type: point.type)),
+                 .text(termID), .text(point.type), .text(point.summary),
+                 .text(evidenceJSON), .double(st.confidence),
+                 .text(point.epistemic),
+                 .double(now.timeIntervalSince1970),
+                 .double(now.timeIntervalSince1970)])
+        }
+    }
+
+    static func memoryPointID(termID: String, type: String) -> String {
+        "l2:" + String(hash(termID + "|" + type).prefix(24))
+    }
+
+    /// 用户标记已掌握（规格 §14）：显式标记优先于弱信号推断。
+    func isMastered(_ termID: String) -> Bool {
+        ((try? db.query(
+            "SELECT COUNT(*) AS c FROM memory_points WHERE term_id = ? "
+            + "AND type = 'user_mastered' AND status = 'active';",
+            [.text(termID)]))?.first?["c"]?.intValue ?? 0) > 0
+    }
+
+    func setMastered(_ termID: String, mastered: Bool) throws {
+        if mastered {
+            _ = try db.execute(
+                """
+                INSERT INTO memory_points
+                (memory_id, term_id, type, summary, evidence_event_ids,
+                 confidence, epistemic_status, status, created_at)
+                VALUES(?, ?, 'user_mastered', '用户标记已掌握', '[]',
+                        1.0, 'user_confirmed', 'active', ?)
+                ON CONFLICT(memory_id) DO UPDATE SET status = 'active';
+                """,
+                [.text(Self.memoryPointID(termID: termID,
+                                          type: "user_mastered")),
+                 .text(termID),
+                 .double(Date().timeIntervalSince1970)])
+        } else {
+            _ = try db.execute(
+                "DELETE FROM memory_points WHERE memory_id = ?;",
+                [.text(Self.memoryPointID(termID: termID,
+                                          type: "user_mastered"))])
+        }
+        try recomputeTerm(termID)
+        meta.bumpVersion("memory_version")
+    }
+
+    /// L2 记忆点列表（词条详情/导出用，不含上下文原文）。
+    func memoryPoints(termID: String) -> [(type: String, summary: String,
+                                            epistemic: String)] {
+        guard settings.retrievalEnabled else { return [] }
+        let rows = (try? db.query(
+            "SELECT type, summary, epistemic_status FROM memory_points "
+            + "WHERE term_id = ? AND status = 'active' "
+            + "AND type NOT LIKE 'candidate:%' ORDER BY type;",
+            [.text(termID)])) ?? []
+        return rows.map { ($0["type"]?.stringValue ?? "",
+                           $0["summary"]?.stringValue ?? "",
+                           $0["epistemic_status"]?.stringValue ?? "") }
     }
 
     private func clamp(_ v: Double) -> Double { min(1, max(0, v)) }
@@ -813,7 +990,8 @@ final class MemoryService {
                           "memory_points", "memory_records", "corrections",
                           "glossary", "translation_history", "word_statistics",
                           "word_learning_status", "review_schedule",
-                          "translation_cache", "context_instances"] {
+                          "translation_cache", "context_instances",
+                          "user_profile_snapshots"] {
                 _ = try db.execute("DELETE FROM \(table);")
             }
         }
@@ -869,11 +1047,20 @@ final class MemoryService {
                 return dict
             }
         }
+        let points = (try? db.query(
+            "SELECT memory_id, term_id, type, summary, confidence, "
+            + "epistemic_status, status, created_at FROM memory_points "
+            + "ORDER BY created_at ASC;")) ?? []
+        let snapshots = (try? db.query(
+            "SELECT * FROM user_profile_snapshots "
+            + "ORDER BY computed_at DESC;")) ?? []
         let payload: [String: Any] = [
             "exported_at": Date().timeIntervalSince1970,
             "schema_version": Schema.currentVersion,
             "term_state": rowsToDicts(terms),
             "events": rowsToDicts(events),
+            "memory_points": rowsToDicts(points),
+            "profile_snapshots": rowsToDicts(snapshots),
         ]
         return try JSONSerialization.data(withJSONObject: payload,
                                           options: [.prettyPrinted, .sortedKeys])
@@ -1057,7 +1244,76 @@ final class MemoryQueryService {
         p.confidence = min(0.85, Double(p.eventCount) / 50 * 0.85)
         p.evidenceSummary = "窗口内事件 \(p.eventCount)、翻译 \(p.translateCount)、"
             + "词条 \(p.termCount)、难记候选 \(p.hardCandidateCount)、到期 \(p.dueCount)"
+        persistProfileSnapshot(p, now: now)
         return p
+    }
+
+    /// L3 画像快照落库（规格 §3.4）：窗口画像带置信度与过期时间，
+    /// 不永久固化；同窗口覆盖更新。写失败不影响查询结果。
+    private func persistProfileSnapshot(_ p: MemoryProfile, now: Date) {
+        let window = p.windowDays.map { "\($0)d" } ?? "all"
+        let sourcesJSON = (try? JSONSerialization.data(
+            withJSONObject: p.topSources.map {
+                ["source": $0.source, "count": $0.count]
+            })).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+        let topics = highFrequencyTerms(windowDays: p.windowDays,
+                                        limit: 10, now: now)
+            .map(\.lemma)
+        let topicsJSON = (try? JSONSerialization.data(
+            withJSONObject: topics))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+        _ = try? db.execute(
+            """
+            INSERT INTO user_profile_snapshots
+            (id, window, top_sources, hard_types, recent_topics,
+             confidence, computed_at, expires_at)
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                top_sources = excluded.top_sources,
+                hard_types = excluded.hard_types,
+                recent_topics = excluded.recent_topics,
+                confidence = excluded.confidence,
+                computed_at = excluded.computed_at,
+                expires_at = excluded.expires_at;
+            """,
+            [.text("profile:" + window), .text(window),
+             .text(sourcesJSON),
+             .text(p.hardCandidateCount > 0
+                   ? "[\"hard_candidate\"]" : "[]"),
+             .text(topicsJSON), .double(p.confidence),
+             .double(now.timeIntervalSince1970),
+             .double(now.addingTimeInterval(7 * 86400)
+                 .timeIntervalSince1970)])
+    }
+
+    /// 本地周报摘要（规格 §17 digest 本地版）：只生成文本供面板/
+    /// 导出查看，不推送、不联网；冷启动证据不足时如实说明。
+    func weeklyDigest(now: Date = Date()) -> String {
+        guard settings.retrievalEnabled else {
+            return "记忆检索已关闭，周报摘要不可用。"
+        }
+        let p = profile(windowDays: 7, now: now)
+        guard p.eventCount >= 10 else {
+            return "近 7 天事件 \(p.eventCount) 条，证据不足，"
+                + "暂不生成周报结论（冷启动保护）。"
+        }
+        let top = highFrequencyTerms(windowDays: 7, limit: 5, now: now)
+            .map { "\($0.lemma)×\($0.windowTranslateCount)" }
+            .joined(separator: "、")
+        let hard = hardTerms(windowDays: 30, limit: 5, now: now)
+            .map(\.lemma).joined(separator: "、")
+        var lines = [
+            "近 7 天：翻译 \(p.translateCount) 次、"
+                + "原文朗读点击 \(p.playOriginalClick)、"
+                + "译文朗读点击 \(p.playTranslationClick)。",
+        ]
+        if !top.isEmpty { lines.append("高频词条：\(top)。") }
+        if !hard.isEmpty {
+            lines.append("难记候选（弱信号）：\(hard)。")
+        }
+        lines.append("画像置信度 \(Int(p.confidence * 100))%"
+            + "（弱信号统计，不判定能力）。")
+        return lines.joined(separator: "\n")
     }
 
     /// 接口 2：高频词（窗口内翻译次数 + 独立上下文门槛，冷启动防误判）

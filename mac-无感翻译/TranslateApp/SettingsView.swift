@@ -96,6 +96,10 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
 
     // MARK: 快捷键
     private var hotkeyButtons: [HotkeyRecordButton] = []
+    // p3n 截图翻译：动态选区 / 定点预设
+    private let screenshotModePopup = DesignSystem.ProtoPopUpButton()
+    private let screenshotPresetPopup = DesignSystem.ProtoPopUpButton()
+    private let screenshotStatusLabel = DesignSystem.mutedTextLabel("")
     // p3k 记忆与隐私内嵌「我的记忆」页，设置页不再有记忆开关
     private var settingsCards: [(SettingsCategory, NSView)] = []
     private var pageTitleView: NSView?
@@ -393,6 +397,34 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             hotkeyViews.append(setRow(action.title, "", button))
         }
 
+        // ---- p3n 截图翻译 ----
+        screenshotModePopup.addItems(withTitles: [
+            "动态选区（框选后拖动调整，实时预览）",
+            "定点预设（预设框就位后调整确认）"])
+        screenshotModePopup.target = self
+        screenshotModePopup.action = #selector(screenshotModeChanged)
+        screenshotPresetPopup.addItems(withTitles:
+            ScreenshotPresetKind.allCases.map {
+                "\($0.title) \(Int($0.defaultSize.width))"
+                + "×\(Int($0.defaultSize.height))"
+            })
+        screenshotPresetPopup.target = self
+        screenshotPresetPopup.action = #selector(screenshotPresetChanged)
+        let screenshotButtons = NSStackView(views: [
+            DesignSystem.protoButton(
+                "一键截取定点", small: true, target: self,
+                action: #selector(captureFixedPreset)),
+            DesignSystem.protoButton(
+                "清除定点", small: true, target: self,
+                action: #selector(clearFixedPreset)),
+            DesignSystem.protoButton(
+                "恢复预设默认尺寸", small: true, target: self,
+                action: #selector(resetPresetSizes)),
+        ])
+        screenshotButtons.orientation = .horizontal
+        screenshotButtons.spacing = DesignSystem.space8
+        screenshotButtons.translatesAutoresizingMaskIntoConstraints = false
+
         // ---- 卡片分组（p3k 定版）----
         // 通用：通用 + 划词触发两卡 + 快捷键；翻译服务：API + 朗读；
         // 数据与备份；账户与同步。记忆与隐私内嵌「我的记忆」页。
@@ -438,6 +470,20 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
                      + "辅助功能，添加「无感翻译」并允许。"),
             ]),
             settingsCard("快捷键", hotkeyViews),
+            settingsCard("截图翻译", [
+                row("截图模式", screenshotModePopup),
+                hint("动态选区：框选后拖内部移动、拖四角/四边缩放"
+                     + "（Shift 锁比例），调整停稳实时 OCR 翻译预览，"
+                     + "回车/双击/点「翻译」确认。定点预设：预设框"
+                     + "以鼠标为锚点出现（已保存定点则出现在定点位置），"
+                     + "固定不跟随，可拖动调整。Esc 随时取消。"),
+                row("定点预设", screenshotPresetPopup),
+                setRow("定点区域",
+                       "框选调整后点面板「保存为定点」保存；一键截取"
+                       + "直接识别已保存区域，不再框选。",
+                       screenshotButtons),
+                screenshotStatusLabel,
+            ]),
             settingsCard("翻译服务（API）", [
                 row("DeepSeek Key：", deepSeekKeyField),
                 hint("未添加 Key：朗读「音色选择」中 DeepSeek 海星/暗潮"
@@ -564,7 +610,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         // p3k 设置信息架构：左导航四个同级大项，本页一次只看一类。
         // 通用=通用/划词触发×2/快捷键，翻译服务=API/朗读。
         let cardCategories: [SettingsCategory] = [
-            .general, .general, .general, .general,
+            .general, .general, .general, .general, .general,
             .translation, .translation, .data, .account]
         settingsCards = Array(zip(cardCategories, cards))
         let saveBtn = DesignSystem.protoButton(
@@ -642,6 +688,33 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         let stats = SpeechService.shared.ttsCacheStats()
         ttsCacheLabel.stringValue = TTSCacheSummary.text(
             fileCount: stats.fileCount, totalBytes: stats.totalBytes)
+    }
+
+    @objc private func screenshotModeChanged() {
+        let idx = screenshotModePopup.indexOfSelectedItem
+        if ScreenshotMode.allCases.indices.contains(idx) {
+            ScreenshotSettings.mode = ScreenshotMode.allCases[idx]
+        }
+    }
+    @objc private func screenshotPresetChanged() {
+        let idx = screenshotPresetPopup.indexOfSelectedItem
+        if ScreenshotPresetKind.allCases.indices.contains(idx) {
+            ScreenshotSettings.presetKind =
+                ScreenshotPresetKind.allCases[idx]
+        }
+    }
+    @objc private func captureFixedPreset() {
+        ScreenshotOCR.shared.startFixedPreset()
+    }
+    @objc private func clearFixedPreset() {
+        ScreenshotSettings.clearFixedRegion()
+        screenshotStatusLabel.stringValue =
+            ScreenshotSettings.fixedRegionDescription
+    }
+    @objc private func resetPresetSizes() {
+        ScreenshotSettings.resetPresetSizes()
+        screenshotStatusLabel.stringValue =
+            "预设尺寸已恢复默认；" + ScreenshotSettings.fixedRegionDescription
     }
 
     @objc private func clearTTSCache() {
@@ -1121,6 +1194,14 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         deepLCheck.state = s.isEngineEnabled(.deepL) ? .on : .off
         aiCheck.state = s.isEngineEnabled(.openAI) ? .on : .off
         for b in hotkeyButtons { b.updateTitle() }
+        screenshotModePopup.selectItem(
+            at: ScreenshotMode.allCases.firstIndex(
+                of: ScreenshotSettings.mode) ?? 0)
+        screenshotPresetPopup.selectItem(
+            at: ScreenshotPresetKind.allCases.firstIndex(
+                of: ScreenshotSettings.presetKind) ?? 0)
+        screenshotStatusLabel.stringValue =
+            ScreenshotSettings.fixedRegionDescription
         updateFieldVisibility()
         refreshTTSCacheLabel()
         refreshCloudStatus()

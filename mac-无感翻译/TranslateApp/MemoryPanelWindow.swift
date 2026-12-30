@@ -86,8 +86,10 @@ final class MemoryPanelWindowController: NSWindowController,
     // p2z 原型开关替代系统复选框（蓝勾系统色），标题走 setRow 左列
     private let collectCheck = DesignSystem.ProtoSwitch()
     private let retrievalCheck = DesignSystem.ProtoSwitch()
-    // AI 辅助记忆规划中：禁用不伪装（p3k 随记忆与隐私内嵌本页）
+    private let injectionCheck = DesignSystem.ProtoSwitch()
+    // p3n AI 辅助真开关：默认关，开启后才可手动生成候选
     private let aiAssistCheck = DesignSystem.ProtoSwitch()
+    private let masteredButton = DesignSystem.protoButton("标记已掌握")
     private let excludedField = NSTextField()
     private let candidatePopup = DesignSystem.ProtoPopUpButton()
     private let candidateLabel = DesignSystem.wrappingLabel(
@@ -340,9 +342,11 @@ final class MemoryPanelWindowController: NSWindowController,
         regenerateDetailButton.target = self
         regenerateDetailButton.action = #selector(regenerateDetailAudio)
         regenerateDetailButton.toolTip = "单条重新合成 DeepSeek 读音，成功才替换旧音频"
+        masteredButton.target = self
+        masteredButton.action = #selector(toggleMastered)
         let detailButtons = buttonRow([speakOriginalButton, speakTranslationButton,
                                        copyDetailButton, correctDetailButton,
-                                       regenerateDetailButton])
+                                       regenerateDetailButton, masteredButton])
         let detailStack = NSStackView(views: [detailScroll, detailButtons])
         detailStack.orientation = .vertical
         detailStack.alignment = .leading
@@ -383,8 +387,10 @@ final class MemoryPanelWindowController: NSWindowController,
         collectCheck.action = #selector(toggleCollect)
         retrievalCheck.target = self
         retrievalCheck.action = #selector(toggleRetrieval)
-        aiAssistCheck.isEnabled = false
-        aiAssistCheck.state = .off
+        injectionCheck.target = self
+        injectionCheck.action = #selector(toggleInjection)
+        aiAssistCheck.target = self
+        aiAssistCheck.action = #selector(toggleAIAssist)
         excludedField.placeholderString = "排除 App 的 bundle id，如 com.apple.mail"
         excludedField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let excludeButton = DesignSystem.protoButton(
@@ -402,7 +408,7 @@ final class MemoryPanelWindowController: NSWindowController,
             DesignSystem.mutedTextLabel(
                 "本地自动记忆由本机代码按规则整理查询、朗读与纠错，离线可用、"
                 + "不依赖 AI、不联网、数据不离机。不开 AI 也有完整本地记忆；"
-                + "AI 辅助只是可选的整理增强（规划中）。"),
+                + "AI 辅助只是可选的整理增强（默认关，手动触发）。"),
             DesignSystem.setRow(
                 "记忆采集",
                 "决定翻译/朗读/纠错行为是否写入本地记忆。关闭：不再记录"
@@ -410,14 +416,20 @@ final class MemoryPanelWindowController: NSWindowController,
                 + "（关采集 ≠ 不发送翻译请求）。",
                 collectCheck),
             DesignSystem.setRow(
-                "记忆检索与应用",
-                "决定已有记忆是否被检索并用于选义、提示与导出。关闭："
-                + "记忆仍保存在本地，但不参与翻译。",
+                "记忆检索",
+                "决定已有记忆是否可被检索查看与导出。关闭：记忆仍"
+                + "保存在本地，但面板查不到、翻译也不使用。",
                 retrievalCheck),
             DesignSystem.setRow(
+                "记忆注入翻译",
+                "决定已确认术语/纠错是否注入翻译选义。关闭：仍可"
+                + "检索查看记忆，但翻译不使用记忆译法。",
+                injectionCheck),
+            DesignSystem.setRow(
                 "AI 辅助记忆",
-                "规划中 · 原型，尚未实现，默认关。关闭立即停止新的 AI "
-                + "分析、不删除已有记忆。关 AI 辅助 ≠ 关 AI 翻译；"
+                "默认关。开启后可手动点「用 AI 生成候选译法」，"
+                + "候选须逐条确认才生效；关闭立即停止新的 AI 分析、"
+                + "不删除已有记忆。关 AI 辅助 ≠ 关 AI 翻译；"
                 + "关 AI 辅助 ≠ 关本地记忆。",
                 aiAssistCheck),
             DesignSystem.setRow(
@@ -594,7 +606,7 @@ final class MemoryPanelWindowController: NSWindowController,
             badgeRow,
             DesignSystem.mutedTextLabel(
                 "本地规则：本机代码按行为计数/规则整理，离线不联网；"
-                + "AI 推断：规划中，确认后才生效；用户指定优先级最高；"
+                + "AI 推断：手动生成、确认后才生效；用户指定优先级最高；"
                 + "用户确认保留原来源依据。推断永远标注为推断，不冒充事实。"),
         ], spacing: 10))
         let profileCard = DesignSystem.card(DesignSystem.vStack([
@@ -750,6 +762,12 @@ final class MemoryPanelWindowController: NSWindowController,
     }
 
     @objc private func generateAICandidates() {
+        guard DataLayer.shared.memoryService?.settings
+                .aiAssistEnabled == true else {
+            setFeedback("AI 辅助记忆未开启：先在下方「记忆与隐私」"
+                        + "打开开关，再手动生成候选。")
+            return
+        }
         let terms = Array(rows.prefix(20).map(\.lemma).filter { !$0.isEmpty })
         guard !terms.isEmpty else {
             setFeedback("暂无词条可生成候选，先翻译一些词。"); return
@@ -920,6 +938,7 @@ final class MemoryPanelWindowController: NSWindowController,
         profileText.string = "加载画像概览中…"
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let profile = DataLayer.shared.memoryQuery?.profile(windowDays: days)
+            let digest = DataLayer.shared.memoryService?.weeklyDigest() ?? "" 
             DispatchQueue.main.async {
                 guard let self, let profile else {
                     self?.profileText.string = "画像概览暂不可用。"
@@ -937,7 +956,8 @@ final class MemoryPanelWindowController: NSWindowController,
                     + "自动播放 \(profile.autoPlayCount)\n"
                     + "来源：\(sources.isEmpty ? "无" : sources)\n"
                     + "方向：\(directions.isEmpty ? "无" : directions)\n"
-                    + "置信度：\(String(format: "%.2f", profile.confidence))"
+                    + "置信度：\(String(format: "%.2f", profile.confidence))\n\n"
+                    + "本地周报摘要（不推送）：\n\(digest)"
             }
         }
     }
@@ -1036,6 +1056,11 @@ final class MemoryPanelWindowController: NSWindowController,
         let hasDetail = selectedDetail != nil
         let hasTranslation = !(selectedDetail?.presentation.translation.isEmpty ?? true)
         speakOriginalButton.isEnabled = hasDetail
+        masteredButton.isEnabled = hasDetail
+        if let termID = selectedTermID {
+            masteredButton.title = DataLayer.shared.memoryService?
+                .isMastered(termID) == true ? "取消已掌握" : "标记已掌握"
+        }
         speakTranslationButton.isEnabled = hasTranslation
         copyDetailButton.isEnabled = hasTranslation
         correctDetailButton.isEnabled = hasDetail
@@ -1117,6 +1142,8 @@ final class MemoryPanelWindowController: NSWindowController,
         }
         collectCheck.state = settings.collectEnabled ? .on : .off
         retrievalCheck.state = settings.retrievalEnabled ? .on : .off
+        injectionCheck.state = settings.injectionEnabled ? .on : .off
+        aiAssistCheck.state = settings.aiAssistEnabled ? .on : .off
         if !settings.excludedApps.isEmpty {
             excludedField.placeholderString =
                 "已排除：\(settings.excludedApps.sorted().joined(separator: ", "))"
@@ -1141,6 +1168,51 @@ final class MemoryPanelWindowController: NSWindowController,
             DispatchQueue.main.async {
                 self?.setFeedback(on ? "允许检索记忆已开启。" : "已关闭检索记忆，翻译不再使用已有记忆。")
                 self?.refresh()
+            }
+        }
+    }
+
+    @objc private func toggleInjection() {
+        let on = injectionCheck.state == .on
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            try? DataLayer.shared.memoryService?.settings
+                .setInjectionEnabled(on)
+            DispatchQueue.main.async {
+                self?.setFeedback(on ? "记忆注入翻译已开启。"
+                    : "已关闭记忆注入：仍可检索查看，翻译不使用记忆。")
+            }
+        }
+    }
+
+    @objc private func toggleAIAssist() {
+        let on = aiAssistCheck.state == .on
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            try? DataLayer.shared.memoryService?.settings
+                .setAIAssistEnabled(on)
+            DispatchQueue.main.async {
+                self?.setFeedback(on
+                    ? "AI 辅助记忆已开启：点「用 AI 生成候选译法」"
+                      + "手动触发，确认后才生效。"
+                    : "AI 辅助记忆已关闭，本地记忆不受影响。")
+            }
+        }
+    }
+
+    @objc private func toggleMastered() {
+        guard let termID = selectedTermID,
+              let service = DataLayer.shared.memoryService else {
+            setFeedback("先选中一个词条。")
+            return
+        }
+        let target = !service.isMastered(termID)
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            try? service.setMastered(termID, mastered: target)
+            DispatchQueue.main.async {
+                self?.setFeedback(target
+                    ? "已标记已掌握，不再列入难记候选。"
+                    : "已取消已掌握标记。")
+                self?.loadDetail(termID: termID)
+                self?.runSearch()
             }
         }
     }

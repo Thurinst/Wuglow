@@ -2179,5 +2179,129 @@ check(TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "en", text: 
 check(TTSSynthesisText.minimumDuration(text: "Success", lang: "en") >= 0.4
       && WavDuration.seconds(Data("not wav".utf8)) == nil,
       "p3l minimum duration and wav parse guard")
+
+// p3n 截图选区几何：动态调整/定点预设/贴边钳制
+do {
+    let bounds = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    let sel = CGRect(x: 200, y: 300, width: 320, height: 120)
+    check(ScreenshotSelectionLogic.normalized(
+        from: CGPoint(x: 500, y: 400), to: CGPoint(x: 200, y: 300))
+        == CGRect(x: 200, y: 300, width: 300, height: 100),
+        "p3n selection normalized any drag direction")
+    check(ScreenshotSelectionLogic.hitTest(
+        point: CGPoint(x: 360, y: 360), selection: sel) == .inside
+        && ScreenshotSelectionLogic.hitTest(
+            point: CGPoint(x: 520, y: 420), selection: sel)
+            == .handle(.topRight)
+        && ScreenshotSelectionLogic.hitTest(
+            point: CGPoint(x: 50, y: 50), selection: sel) == .outside,
+        "p3n hit test inside handle outside")
+    check(ScreenshotSelectionLogic.moved(
+        sel, by: CGPoint(x: 5000, y: -5000), in: bounds)
+        == CGRect(x: 1120, y: 0, width: 320, height: 120),
+        "p3n move clamped to screen")
+    let resized = ScreenshotSelectionLogic.resized(
+        sel, handle: .right, to: CGPoint(x: 700, y: 360), in: bounds)
+    check(resized == CGRect(x: 200, y: 300, width: 500, height: 120),
+        "p3n resize right edge keeps opposite fixed")
+    let minResized = ScreenshotSelectionLogic.resized(
+        sel, handle: .left, to: CGPoint(x: 9999, y: 360), in: bounds)
+    check(minResized.width == ScreenshotSelectionLogic.minWidth
+          && minResized.maxX == sel.maxX,
+        "p3n resize respects minimum width")
+    let locked = ScreenshotSelectionLogic.resized(
+        sel, handle: .bottomRight, to: CGPoint(x: 840, y: 100),
+        in: bounds, lockAspect: true)
+    check(abs(locked.height / locked.width - 120.0 / 320.0) < 0.01,
+        "p3n resize shift locks aspect")
+    let preset = ScreenshotSelectionLogic.presetRect(
+        anchor: CGPoint(x: 1400, y: 80),
+        size: ScreenshotPresetKind.strip.defaultSize, in: bounds)
+    check(bounds.contains(preset) && preset.width == 720,
+        "p3n preset flips and clamps at screen edge")
+    check(ScreenshotPresetKind.standard.defaultSize
+            == CGSize(width: 320, height: 120)
+          && ScreenshotMode.allCases.count == 2,
+        "p3n preset defaults and modes")
+    let panel = ScreenshotSelectionLogic.panelRect(
+        selection: CGRect(x: 1300, y: 40, width: 120, height: 60),
+        panelSize: CGSize(width: 440, height: 118), in: bounds)
+    check(bounds.contains(panel), "p3n preview panel stays on screen")
+}
+
+// p3n 记忆补齐：L2 记忆点/L3 快照/注入与 AI 开关/已掌握/周报
+do {
+    let pdir = tmp + "-p3n-memory"
+    let player = DataLayer()
+    try player.bootstrap(directory: pdir, legacyHistory: pdir + "/none.json")
+    guard let pdb = player.database, let pstats = player.statistics,
+          let pmem = player.memoryService else {
+        check(false, "p3n memory services ready")
+        throw NSError(domain: "t", code: 3)
+    }
+    check(pmem.settings.injectionEnabled
+          && !pmem.settings.aiAssistEnabled,
+          "p3n injection default on ai assist default off")
+    check(pmem.weeklyDigest().contains("证据不足"),
+          "p3n digest cold start honest")
+    for day in [2, 1, 0] {
+        _ = try pstats.recordTranslationSuccessSync(
+            text: "harness", sourceLang: "en", targetLang: "zh",
+            entry: "screenshot",
+            occurredAt: Date().addingTimeInterval(
+                -Double(day) * 86400),
+            translationText: "线束")
+    }
+    let points = pmem.memoryPoints(termID: "harness|en")
+    check(points.contains { $0.type == "first_seen" }
+          && points.contains { $0.type == "repeat_query" }
+          && points.contains { $0.type == "cross_day_requery"
+                               && $0.epistemic == "system_inference" },
+          "p3n L2 key-event memory points generated")
+    try pmem.recomputeTerm("harness|en")
+    let pointCount = (try pdb.query(
+        "SELECT COUNT(*) AS c FROM memory_points "
+        + "WHERE term_id = 'harness|en' AND type = 'repeat_query';")
+        .first?["c"]?.intValue ?? 0)
+    check(pointCount == 1, "p3n L2 points idempotent on recompute")
+    _ = pmem.profile(windowDays: 30)
+    check(((try pdb.query(
+        "SELECT COUNT(*) AS c FROM user_profile_snapshots "
+        + "WHERE window = '30d' AND expires_at > computed_at;")
+        .first?["c"]?.intValue ?? 0) == 1),
+        "p3n L3 profile snapshot persisted with expiry")
+    try pmem.setMastered("harness|en", mastered: true)
+    check(pmem.isMastered("harness|en")
+          && !pmem.hardTerms().contains { $0.lemma == "harness" }
+          && pmem.memoryPoints(termID: "harness|en")
+              .contains { $0.type == "user_mastered" },
+          "p3n user mastered excludes hard candidates")
+    try pmem.setMastered("harness|en", mastered: false)
+    check(!pmem.isMastered("harness|en"),
+          "p3n mastered mark removable")
+    // 注入关：检索仍可用，翻译上下文为空；AI 开关持久化
+    _ = try player.memory?.teachCorrection(
+        original: "harness", wrong: "马具", correct: "线束",
+        domain: "通用")
+    check(player.memoryContext(for: "harness").exactTranslation == "线束",
+          "p3n injection on applies correction")
+    try pmem.settings.setInjectionEnabled(false)
+    check(player.memoryContext(for: "harness").isEmpty
+          && pmem.memoryPoints(termID: "harness|en").count > 0,
+          "p3n injection off keeps retrieval")
+    try pmem.settings.setAIAssistEnabled(true)
+    let reopened = DataLayer()
+    try reopened.bootstrap(directory: pdir,
+                           legacyHistory: pdir + "/none.json")
+    check(reopened.memoryService?.settings.aiAssistEnabled == true
+          && reopened.memoryService?.settings.injectionEnabled == false,
+          "p3n switches persist across restart")
+    let exported = try pmem.exportJSON()
+    let exportText = String(data: exported, encoding: .utf8) ?? ""
+    check(exportText.contains("memory_points")
+          && exportText.contains("profile_snapshots"),
+          "p3n export includes L2 points and L3 snapshots")
+} catch { check(false, "p3n memory threw: \(error)") }
+
 print(failures == 0 ? "ALL PASS" : "\(failures) FAILURES")
 exit(failures == 0 ? 0 : 1)

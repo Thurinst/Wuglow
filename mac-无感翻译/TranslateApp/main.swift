@@ -203,6 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let selectionItem = NSMenuItem(title: "划词翻译  ⌥D", action: #selector(translateNow), keyEquivalent: "")
         let screenshotItem = NSMenuItem(title: "截图翻译  ⌥S", action: #selector(screenshotTranslate), keyEquivalent: "")
         let silentItem = NSMenuItem(title: "静默 OCR  ⌥⇧S", action: #selector(silentOCRTranslate), keyEquivalent: "")
+        let fixedItem = NSMenuItem(title: "一键截取定点区域", action: #selector(fixedPresetTranslate), keyEquivalent: "")
         let memoryItem = NSMenuItem(title: "我的记忆", action: #selector(openMemoryPanel), keyEquivalent: "")
         let settingsItem = NSMenuItem(title: "设置…", action: #selector(openSettings), keyEquivalent: ",")
         let nameItem = NSMenuItem(title: "在状态栏显示名称", action: #selector(toggleStatusBarName), keyEquivalent: "")
@@ -216,6 +217,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(selectionItem)
         menu.addItem(screenshotItem)
         menu.addItem(silentItem)
+        menu.addItem(fixedItem)
         menu.addItem(.separator())
         menu.addItem(memoryItem)
         menu.addItem(nameItem)
@@ -250,6 +252,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func translateNow() { monitor.translateClipboardOrSelection() }
     @objc private func screenshotTranslate() { ScreenshotOCR.shared.start(silent: false) }
     @objc private func silentOCRTranslate() { ScreenshotOCR.shared.start(silent: true) }
+    @objc private func fixedPresetTranslate() { ScreenshotOCR.shared.startFixedPreset() }
 
     /// ⌥A 切换：已显示则隐藏，未显示则唤起。
     /// P0-2026-001：经防抖状态机，0.4s 内连按/长按重复一律忽略，

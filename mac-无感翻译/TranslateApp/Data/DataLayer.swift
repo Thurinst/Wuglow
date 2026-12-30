@@ -206,7 +206,9 @@ extension DataLayer {
     /// 翻译前记忆检索（总步骤 3）：检索开关关/未就绪返回空上下文，
     /// 翻译照常无记忆进行。本地查询，不发网络。
     func memoryContext(for text: String) -> MemoryContext {
+        // p3n：检索与注入独立开关，任一关闭都不注入翻译
         guard isReady, memoryService?.settings.retrievalEnabled == true,
+              memoryService?.settings.injectionEnabled == true,
               let memory else {
             return MemoryContext(hints: [], domain: "", exactTranslation: nil)
         }
