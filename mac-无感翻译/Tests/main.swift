@@ -2169,5 +2169,15 @@ check(MemoryDegree.level(termCount: 0, eventCount: 0) == "暂无记忆"
 check(!SidebarPage.allCases.map(\.title).joined().contains("复习")
       && !SettingsCategory.allCases.map(\.title).joined().contains("记忆"),
       "p3k no review or memory settings nav item")
+check(TTSSynthesisText.prepare("Success", lang: "en") == "Success."
+      && TTSSynthesisText.prepare("Success.", lang: "en") == "Success."
+      && TTSSynthesisText.prepare("成功", lang: "zh") == "成功。"
+      && TTSSynthesisText.prepare(String(repeating: "a", count: 61), lang: "en").count == 61,
+      "p3l synthesis text terminal punctuation for short words")
+check(TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "en", text: "Success").hasPrefix("v2|"),
+      "p3l cache key v2 invalidates truncated audio")
+check(TTSSynthesisText.minimumDuration(text: "Success", lang: "en") >= 0.4
+      && WavDuration.seconds(Data("not wav".utf8)) == nil,
+      "p3l minimum duration and wav parse guard")
 print(failures == 0 ? "ALL PASS" : "\(failures) FAILURES")
 exit(failures == 0 ? 0 : 1)

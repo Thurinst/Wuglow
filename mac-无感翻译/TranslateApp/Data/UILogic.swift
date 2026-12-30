@@ -268,7 +268,61 @@ enum TTSCacheKey {
     /// p3k 前带 locale 的旧缓存自然失效、不删文件。
     static func make(engine: String, voiceID: String, lang: String, text: String) -> String {
         let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return [engine, voiceID, lang, normalized].joined(separator: "|")
+        // p3l 缓存键升 v2：旧合成对无标点孤立短词尾音被吞
+        // （Success 读成 succe），坏音频已落盘复用；升版使旧缓存
+        // 自然失效重新合成，不删用户文件。
+        return ["v2", engine, voiceID, lang, normalized].joined(separator: "|")
+    }
+}
+
+/// p3l 合成文本准备：DeepSeek 生成式 TTS 对无句末标点的孤立
+/// 短词/短语易吞尾音（Success→succe、brake 发音漂移）。短文本
+/// 无终止标点时补句号给合成留收尾停顿；长文本/已有标点不动。
+enum TTSSynthesisText {
+    static func prepare(_ text: String, lang: String) -> String {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, t.count <= 60 else { return t }
+        let terminal: Set<Character> = [".", "!", "?", "。", "！", "？", "…", ";", "；", ":", "："]
+        guard let last = t.last, !terminal.contains(last) else { return t }
+        return t + (lang.hasPrefix("zh") ? "。" : ".")
+    }
+    /// 可接受的最短音频时长（秒）：明显短于此判合成截断，
+    /// 不缓存并重试。英文按字母数、中文按字数保守估算，
+    /// 避免误杀正常快读。
+    static func minimumDuration(text: String, lang: String) -> Double {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if lang.hasPrefix("zh") {
+            return max(0.35, Double(t.count) * 0.14)
+        }
+        let letters = t.filter { $0.isLetter }.count
+        return max(0.4, Double(letters) / 18.0)
+    }
+}
+
+/// WAV 时长解析（RIFF/fmt/data chunk），供截断校验；解析失败 nil。
+enum WavDuration {
+    static func seconds(_ data: Data) -> Double? {
+        guard data.count > 44,
+              data.prefix(4) == Data("RIFF".utf8) else { return nil }
+        func u32(_ o: Int) -> Int {
+            Int(data[o]) | Int(data[o+1]) << 8 | Int(data[o+2]) << 16 | Int(data[o+3]) << 24
+        }
+        var offset = 12
+        var byteRate: Int?
+        var dataBytes: Int?
+        while offset + 8 <= data.count {
+            let id = String(bytes: data[offset..<offset+4], encoding: .ascii) ?? ""
+            let size = u32(offset + 4)
+            if id == "fmt ", offset + 8 + 16 <= data.count {
+                byteRate = u32(offset + 8 + 8)
+            } else if id == "data" {
+                dataBytes = min(size, data.count - offset - 8)
+                break
+            }
+            offset += 8 + size + (size % 2)
+        }
+        guard let byteRate, byteRate > 0, let dataBytes else { return nil }
+        return Double(dataBytes) / Double(byteRate)
     }
 }
 

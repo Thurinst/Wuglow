@@ -435,6 +435,7 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
 
     private func fetchDeepSeekAudio(text: String, voiceID: String, lang: String,
                                     allowCache: Bool = true,
+                                    retriedShort: Bool = false,
                                     completion: @escaping (Data?) -> Void) {
         let cacheKey = TTSCacheKey.make(
             engine: "deepseek", voiceID: voiceID, lang: lang, text: text)
@@ -459,7 +460,8 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
         req.httpMethod = "POST"
         req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let body: [String: Any] = ["text": text,
+        // p3l 短词补句末标点防尾音被吞（Success→succe）
+        let body: [String: Any] = ["text": TTSSynthesisText.prepare(text, lang: lang),
                                    "voice_id": voiceID == "tide" ? "tide" : "stella",
                                    "format": "wav"]
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
@@ -471,6 +473,23 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerD
                 // 只接受 200 且像 WAV（RIFF 头）的数据，错误 JSON 不当音频播
                 if status == 200, let data, data.count > 44,
                    data.prefix(4) == Data("RIFF".utf8) {
+                    // p3l 时长校验：明显过短判合成截断，不缓存坏音频；
+                    // 首次过短自动重新合成一次，仍短则播但不缓存，
+                    // 下次点击再合成，不长期复用截断音频。
+                    let dur = WavDuration.seconds(data)
+                    let minDur = TTSSynthesisText.minimumDuration(
+                        text: text, lang: lang)
+                    if let dur, dur < minDur {
+                        if !retriedShort, let self {
+                            self.fetchDeepSeekAudio(
+                                text: text, voiceID: voiceID, lang: lang,
+                                allowCache: false, retriedShort: true,
+                                completion: completion)
+                            return
+                        }
+                        completion(data)
+                        return
+                    }
                     // 合成成功即缓存：之后同文本同音色播同一份音频，
                     // 发音不再每次漂移，也不再重复计费/等待
                     self?.cacheInMemory(cacheKey, data)
