@@ -22,26 +22,11 @@
       }
     }
   },
-  "content_scripts": [
-    {
-      "css": [
-        "styles.css"
-      ],
-      "js": [
-        "content.js"
-      ],
-      "matches": [
-        "<all_urls>"
-      ],
-      "run_at": "document_idle"
-    }
-  ],
   "description": "网页沉浸式双语翻译 + 划词翻译：多语言目标、历史/收藏/统计，免费机翻开箱即用，也可填自己的 AI / DeepL API。",
   "host_permissions": [
     "https://translate.googleapis.com/*",
     "https://api-free.deepl.com/*",
-    "https://api.deepl.com/*",
-    "https://*/*"
+    "https://api.deepl.com/*"
   ],
   "icons": {
     "128": "icons/icon128.png",
@@ -50,11 +35,16 @@
   },
   "manifest_version": 3,
   "name": "无感翻译 Wuglow",
+  "optional_host_permissions": [
+    "https://*/*"
+  ],
   "options_page": "options.html",
   "permissions": [
     "storage",
     "activeTab",
-    "contextMenus"
+    "contextMenus",
+    "nativeMessaging",
+    "scripting"
   ],
-  "version": "1.1.0"
+  "version": "1.2.0"
 }

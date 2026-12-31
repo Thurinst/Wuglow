@@ -338,3 +338,12 @@ schema 迁移只由一方执行、WAL+busy_timeout、迁移前备份校验
 未决/外部阻塞（如实）：云同步生产部署（机主定保留）、Windows 代码签名
 证书（付费）、Edge TTS 商业条款（§6.3）、扩展上架审核（权限收窄后
 仍需隐私政策页）。以上不阻塞本地开发与真机验证。
+
+### 6.4 音色选择与 API 音色自动识别（机主 2026-12-31 补充）
+
+音色选择列表统一含：Edge 美式（en-US-*）、Edge 英式（en-GB-*）、
+Edge 中文（zh-CN-*）、DeepSeek（stella/tide，官方仅此二）、系统音色。
+用户新增 API（DeepSeek/Azure Speech/OpenAI 兼容 TTS 等）时，核心调
+该 provider 的 `voices()` 自动识别其音色并加入列表，标注来源 provider；
+识别失败/接口无音色列表时明示"该 API 未提供音色列表"，只列已知音色，
+不编造。音色列表缓存带 provider+账号指纹，Key 更换后重新识别。

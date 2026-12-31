@@ -1,0 +1,17 @@
+[package]
+name = "wuglow-native-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Wuglow native messaging host (com.wuglow.desktop): stdio length-prefixed JSON, hello/event.record/settings.get."
+
+[[bin]]
+name = "wuglow-native-host"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+wuglow-types.workspace = true
+wuglow-settings.workspace = true
+wuglow-memory.workspace = true

@@ -1,0 +1,14 @@
+[package]
+name = "wuglow-sync"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Wuglow cloud-sync client skeleton: auth state machine, history/settings sync, outbox, cursor, tombstones."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+ureq.workspace = true
+wuglow-types.workspace = true
+wuglow-settings.workspace = true
+wuglow-memory.workspace = true

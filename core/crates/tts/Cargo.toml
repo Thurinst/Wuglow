@@ -1,0 +1,13 @@
+[package]
+name = "wuglow-tts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Wuglow TTS abstraction and routing: Edge (unofficial WS) / system / DeepSeek / user API, voice discovery, explicit fallback."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+ureq.workspace = true
+tungstenite.workspace = true
+wuglow-types.workspace = true

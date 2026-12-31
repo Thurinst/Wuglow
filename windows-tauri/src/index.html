@@ -5,7 +5,7 @@
 <div id="popup" hidden>
   <div class="pop-head"><b>无感翻译</b><button id="popClose">✕</button></div>
   <div id="popSrc" class="pop-src"></div>
-  <div id="popDst" class="pop-dst">翻译中…</div>
+  <div id="popDst" class="pop-dst">翻译中…</div><div id="popMeta" class="hint"></div>
   <div class="row"><button id="popSpeakSrc">🔊 原文</button><button id="popSpeakDst">🔊 译文</button><button id="popCopy">⧉ 复制</button><button id="popFav">☆</button></div>
 </div>
 <div id="app">
@@ -24,7 +24,7 @@
   </aside>
   <main>
     <section id="page-main" class="page active">
-      <h1>主窗口 <em>已实现</em></h1><p class="sub">自动识别语言，译到目标语言。Alt+D 划词（先复制）· Alt+A 主窗口 · Alt+S 截图</p>
+      <h1>主窗口 <em>已实现</em></h1><p class="sub">自动识别语言，译到目标语言。Alt+D 划词（UI Automation 取词，取不到用已复制内容）· Alt+A 主窗口 · Alt+S 截图</p>
       <div class="card split">
         <div class="hist"><input id="search" placeholder="搜索历史记录…"><div id="history"></div>
           <div class="foot"><span id="histCount"></span><button id="clearHist">清空</button></div></div>
@@ -41,11 +41,11 @@
       </div>
     </section>
     <section id="page-popupPage" class="page"><h1>划词弹窗</h1>
-      <p class="sub">在任意应用选中文字按 Ctrl+C，再按 Alt+D，弹窗翻译剪贴板内容。</p>
+      <p class="sub">在任意应用选中文字按 Alt+D，UI Automation 直接取词弹窗翻译；取不到时回退到已复制（Ctrl+C）的内容并明示来源。</p>
       <div class="card"><button id="demoPopup" class="primary">演示划词弹窗</button></div></section>
     <section id="page-ocr" class="page"><h1>截图翻译</h1>
-      <p class="sub">Win+Shift+S 截图后回到这里按 Ctrl+V 粘贴，或拖入图片，Windows 自带 OCR 识别后翻译。</p>
-      <div class="card"><div id="drop">点击此处后 Ctrl+V 粘贴截图，或拖入图片</div>
+      <p class="sub">点「全屏截图识别」用 Windows.Graphics.Capture 截屏 + 本地 OCR；也可 Win+Shift+S 后 Ctrl+V 粘贴，或拖入图片。</p>
+      <div class="card"><div class="row btns"><button id="captureOcr" class="primary">全屏截图识别</button></div><img id="ocrPreview" alt="" style="max-width:100%;display:none;border-radius:8px"><div id="drop">点击此处后 Ctrl+V 粘贴截图，或拖入图片</div>
       <div id="ocrText" class="dst"></div><div id="ocrDst" class="dst"></div>
       <div class="row btns"><button id="ocrSpeak">🔊 朗读译文</button><button id="ocrCopy">复制译文</button></div></div></section>
     <section id="page-stats" class="page"><h1>使用统计</h1><div class="card" id="statsCard"></div></section>
@@ -60,8 +60,9 @@
       <label>API 地址 <input id="apiBase" placeholder="https://api.deepseek.com/v1"></label>
       <label>模型 <input id="model" placeholder="deepseek-chat"></label>
       <label>音色选择 <select id="voice"></select></label>
+      <p class="hint" id="voiceHint">Edge 美式/英式、DeepSeek、系统音色统一列表；新增 API 保存后自动识别音色加入列表。</p>
       <div class="row btns"><button id="saveSettings" class="primary">保存</button><button id="testVoice">试听</button></div>
-      <p class="hint">Key 只保存在本机。朗读走 Windows 系统语音。</p></div></section>
+      <p class="hint" id="keyHint">Key 存入 Windows 凭据管理器，不落明文。保存 API 后自动识别该 API 的音色并加入上方列表。</p></div></section>
     <section id="page-about" class="page"><h1>关于</h1><div class="card">
       <h2>Wuglow 无感翻译</h2><p>Windows 版 2.3.0（Tauri + Rust）· 与 Mac 版功能对齐：多语言、历史收藏、统计、朗读、划词弹窗、截图 OCR。</p></div></section>
   </main>

@@ -1,0 +1,30 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/types",
+    "crates/settings",
+    "crates/memory",
+    "crates/tts",
+    "crates/translate",
+    "crates/sync",
+    "crates/mcp",
+    "native-host",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+ureq = { version = "2", features = ["json", "tls"] }
+tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
+wuglow-types = { path = "crates/types" }
+wuglow-settings = { path = "crates/settings" }
+wuglow-memory = { path = "crates/memory" }
+
+[profile.release]
+opt-level = 2

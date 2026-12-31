@@ -13,16 +13,21 @@
 
   chrome.storage.sync.get(['bilingual', 'autoTranslate'], (s) => {
     settings = { ...settings, ...s };
-    if (settings.autoTranslate) setTimeout(() => togglePage(), 800);
+    // 按需注入（用户刚按了 Alt+T/右键等）时不自动翻译，避免与手动触发叠加；
+    // 自动翻译只在全站权限动态注册、页面打开即注入时生效。
+    if (settings.autoTranslate && !window.__wuglowOnDemand) {
+      setTimeout(() => togglePage(), 800);
+    }
   });
   chrome.storage.onChanged.addListener((changes) => {
     if (changes.bilingual) settings.bilingual = changes.bilingual.newValue;
     if (changes.autoTranslate) settings.autoTranslate = changes.autoTranslate.newValue;
   });
 
-  chrome.runtime.onMessage.addListener((msg) => {
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (msg.type === 'ping') sendResponse({ ok: true }); // 后台探活：已注入则免重复注入
     if (msg.type === 'togglePage') togglePage();
-    if (msg.type === 'translateSelection') translateSelection();
+    if (msg.type === 'translateSelection') translateSelection(msg.entry);
   });
 
   // ---------- 全文翻译 ----------
@@ -106,7 +111,7 @@
         lastSelection = text;
         const range = sel.getRangeAt(0);
         const rect = range.getBoundingClientRect();
-        showPopup(text, rect.left + window.scrollX, rect.bottom + window.scrollY);
+        showPopup(text, rect.left + window.scrollX, rect.bottom + window.scrollY, 'selection');
       } else if (!text) {
         hidePopup();
       }
@@ -119,11 +124,11 @@
     if (e.key === 'Escape') hidePopup();
   });
 
-  async function translateSelection() {
+  async function translateSelection(entry) {
     const text = (window.getSelection()?.toString() || '').trim();
     if (!text) { showToast('请先选中要翻译的文字'); return; }
     const rect = window.getSelection().getRangeAt(0).getBoundingClientRect();
-    showPopup(text, rect.left + window.scrollX, rect.bottom + window.scrollY);
+    showPopup(text, rect.left + window.scrollX, rect.bottom + window.scrollY, entry || 'selection');
   }
 
   const BCP47 = { 'zh-CN': 'zh-CN', en: 'en-US', ja: 'ja-JP', ko: 'ko-KR', fr: 'fr-FR', de: 'de-DE', es: 'es-ES', ru: 'ru-RU' };
@@ -137,7 +142,7 @@
     chrome.runtime.sendMessage({ type: 'recordSpeak', kind }).catch(() => {});
   }
 
-  function showPopup(text, x, y) {
+  function showPopup(text, x, y, entry) {
     hidePopup();
     popup = document.createElement('div');
     popup.className = 'immersive-lite-popup';
@@ -178,7 +183,8 @@
     popup.querySelector('.il-speak-src').onclick = () => speak(text, srcLang, 'source');
     popup.querySelector('.il-speak').onclick = () => speak(resultText, tgtLang, 'result');
 
-    chrome.runtime.sendMessage({ type: 'translate', text })
+    // entry 供后台写 L0 事件分类；域名由后台从 sender 解析，这里不传 URL
+    chrome.runtime.sendMessage({ type: 'translate', text, entry: entry || 'selection' })
       .then(res => {
         if (!popup) return;
         if (res?.ok) {

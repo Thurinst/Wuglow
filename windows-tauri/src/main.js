@@ -7,7 +7,7 @@ const store = {
   get(k,d){ try{ return JSON.parse(localStorage.getItem('wuglow-'+k)) ?? d }catch{ return d } },
   set(k,v){ localStorage.setItem('wuglow-'+k, JSON.stringify(v)) }
 };
-let settings = Object.assign({target:'auto',engine:'google',apiKey:'',apiBase:'',model:'',voice:'',autoTranslate:true}, store.get('settings',{}));
+let settings = Object.assign({target:'auto',engine:'google',apiKey:'',apiBase:'',model:'',voice:'',voiceId:'',discoveredVoices:[],autoTranslate:true}, store.get('settings',{}));
 let history = store.get('history',[]);
 let stats = Object.assign({translate:0,speakSrc:0,speakDst:0}, store.get('stats',{}));
 let current = null;
@@ -30,18 +30,37 @@ function resolveTarget(src){
 async function doTranslate(text){
   const {srcLang,tgtLang} = resolveTarget(text);
   const result = await invoke('translate',{req:{text,target:tgtLang,engine:settings.engine,
-    api_key:settings.apiKey,api_base:settings.apiBase,model:settings.model}});
+    api_key:'',api_base:settings.apiBase,model:settings.model}});
   stats.translate++; store.set('stats',stats);
   return {source:text,result,srcLang,tgtLang,engine:settings.engine,fav:false,ts:Date.now()};
 }
-function speak(text,lang,kind){
-  if(!text) return;
+let audioEl = null;
+function speakWeb(text,lang){
   const u = new SpeechSynthesisUtterance(text);
-  u.lang = BCP[lang] || 'en-US';
+  u.lang = BCP[lang] || lang || 'en-US';
   const v = speechSynthesis.getVoices().find(v=>v.name===settings.voice);
   if(v) u.voice = v;
   speechSynthesis.cancel(); speechSynthesis.speak(u);
+}
+async function speak(text,lang,kind,hintEl){
+  if(!text) return;
   stats[kind]++; store.set('stats',stats); renderStats();
+  const hint = msg => { if(hintEl) hintEl.textContent = msg; };
+  try{
+    const r = await invoke('speech_synthesize',{text,language:BCP[lang]||lang||null,voiceId:settings.voiceId||null,rate:null});
+    if(r.audio_base64){
+      if(audioEl) audioEl.pause();
+      audioEl = new Audio('data:'+(r.mime||'audio/x-wav')+';base64,'+r.audio_base64);
+      await audioEl.play();
+      hint('朗读引擎：'+r.provider+(r.voice_name?' · '+r.voice_name:''));
+    } else if(r.spoken_natively){
+      hint('朗读引擎：'+r.provider+'（原生发声）');
+    }
+  }catch(e){
+    // 预留音色（Edge/DeepSeek/API）未接通或系统朗读失败：明示回退，不静默冒充
+    hint('所选音色不可用，已回退系统语音：'+e);
+    speakWeb(text,lang);
+  }
 }
 function saveHistory(item){
   const i = history.findIndex(h=>h.source===item.source && h.tgtLang===item.tgtLang);
@@ -79,15 +98,18 @@ async function runMain(){
 if(new URLSearchParams(location.search).has('popup')){
   $('app').hidden = true; $('popup').hidden = false;
   let item=null;
-  async function show(text){
+  async function show(payload){
+    const text = typeof payload==='string' ? payload : payload.text;
+    $('popMeta').textContent = typeof payload==='string' ? '' :
+      '来源：'+(payload.source==='ui_automation'?'UI Automation 取词':'剪贴板（已复制内容）')+(payload.app_context?' · '+payload.app_context:'');
     $('popSrc').textContent=text; $('popDst').textContent='翻译中…';
     try{ item=await doTranslate(text); $('popDst').textContent=item.result; saveHistory(item); }
     catch(e){ $('popDst').textContent='翻译失败：'+e; }
   }
   if(T) T.event.listen('popup-text',e=>show(e.payload));
   $('popClose').onclick=()=>T.window.getCurrentWindow().hide();
-  $('popSpeakSrc').onclick=()=>item&&speak(item.source,item.srcLang,'speakSrc');
-  $('popSpeakDst').onclick=()=>item&&speak(item.result,item.tgtLang,'speakDst');
+  $('popSpeakSrc').onclick=()=>item&&speak(item.source,item.srcLang,'speakSrc',$('popMeta'));
+  $('popSpeakDst').onclick=()=>item&&speak(item.result,item.tgtLang,'speakDst',$('popMeta'));
   $('popCopy').onclick=()=>item&&navigator.clipboard.writeText(item.result);
   $('popFav').onclick=()=>{ if(item){ item.fav=!item.fav; $('popFav').textContent=item.fav?'★':'☆'; saveHistory(item);} };
 } else {
@@ -101,32 +123,88 @@ if(new URLSearchParams(location.search).has('popup')){
     sel.value = settings.target;
     sel.onchange=()=>{ settings.target=sel.value; $('target').value=sel.value; $('target2').value=sel.value; store.set('settings',settings); };
   }
-  $('engine').value=settings.engine; $('apiKey').value=settings.apiKey;
+  $('engine').value=settings.engine;
+  // Key 不再回填/存 localStorage：只存 Windows 凭据管理器（secret_set），
+  // 翻译时 Rust 内部注入。旧版明文 Key 一次性迁移后清除。
+  $('apiKey').value='';
   $('apiBase').value=settings.apiBase; $('model').value=settings.model;
   $('autoTranslate').checked=settings.autoTranslate;
   $('autoTranslate').onchange=e=>{settings.autoTranslate=e.target.checked;store.set('settings',settings);};
-  function voices(){
-    const vs=speechSynthesis.getVoices();
-    $('voice').innerHTML='<option value="">系统默认音色</option>'+vs.map(v=>`<option ${v.name===settings.voice?'selected':''}>${esc(v.name)}</option>`).join('');
+  (async()=>{
+    if(settings.apiKey){
+      try{ await invoke('secret_set',{key:'api_key',value:settings.apiKey});
+        settings.apiKey=''; store.set('settings',settings);
+        $('keyHint').textContent='旧版明文 Key 已迁移到 Windows 凭据管理器并清除本地副本。';
+      }catch(e){ $('keyHint').textContent='Key 迁移到凭据管理器失败（仍保留旧副本）：'+e; }
+    }
+    try{
+      if(await invoke('secret_exists',{key:'api_key'}))
+        $('apiKey').placeholder='已存入 Windows 凭据管理器（留空不改，填新值覆盖）';
+    }catch(e){ /* 非 Windows stub：保持默认提示 */ }
+  })();
+  /* 统一音色列表：Edge 美式/英式 + DeepSeek + 系统(OneCore) + API 自动识别，
+     按 provider 分组；available=false 为预留通道，选中朗读时明示回退。 */
+  const VOICE_GROUPS=[['edge','Edge（美式/英式）'],['deepseek','DeepSeek'],['api','API 自动识别'],['system','系统（OneCore）']];
+  async function loadVoices(){
+    let catalog=[];
+    try{ catalog=await invoke('voice_catalog',{discovered:settings.discoveredVoices||[]}); }
+    catch(e){ $('voiceHint').textContent='音色目录加载失败：'+e; }
+    let html='<option value="">系统默认音色（按语言自动选）</option>';
+    for(const [provider,label] of VOICE_GROUPS){
+      const items=catalog.filter(v=>v.provider===provider);
+      if(!items.length) continue;
+      html+='<optgroup label="'+label+'">'+items.map(v=>
+        '<option value="'+esc(v.id)+'"'+(v.id===settings.voiceId?' selected':'')+'>'+
+        esc(v.name)+(v.language?' · '+esc(v.language):'')+(v.available?'':'（预留）')+'</option>').join('')+'</optgroup>';
+    }
+    $('voice').innerHTML=html;
+    if(settings.voiceId) $('voice').value=settings.voiceId;
   }
-  voices(); speechSynthesis.onvoiceschanged=voices;
-  $('saveSettings').onclick=()=>{
-    Object.assign(settings,{engine:$('engine').value,apiKey:$('apiKey').value,apiBase:$('apiBase').value,model:$('model').value,voice:$('voice').value});
-    store.set('settings',settings); $('saveSettings').textContent='已保存'; setTimeout(()=>$('saveSettings').textContent='保存',1200);
+  loadVoices();
+  $('saveSettings').onclick=async()=>{
+    const typedKey=$('apiKey').value.trim();
+    Object.assign(settings,{engine:$('engine').value,apiBase:$('apiBase').value,model:$('model').value,voiceId:$('voice').value,apiKey:''});
+    store.set('settings',settings);
+    $('saveSettings').textContent='保存中…';
+    try{
+      if(typedKey){
+        await invoke('secret_set',{key:'api_key',value:typedKey});
+        $('apiKey').value='';
+        $('apiKey').placeholder='已存入 Windows 凭据管理器（留空不改，填新值覆盖）';
+      }
+      // 新增/更换 API 后自动识别音色并加入列表（只存音色元数据，不存 Key）
+      if(settings.engine==='ai' || settings.apiBase){
+        const found=await invoke('discover_api_voices',{apiBase:settings.apiBase,apiKey:typedKey||null});
+        if(found.voices.length){
+          const known=new Set((settings.discoveredVoices||[]).map(v=>v.id));
+          settings.discoveredVoices=[...(settings.discoveredVoices||[]),
+            ...found.voices.filter(v=>!known.has(v.id))];
+          store.set('settings',settings);
+          await loadVoices();
+        }
+        $('voiceHint').textContent=found.note;
+      }
+      $('saveSettings').textContent='已保存';
+    }catch(e){
+      $('saveSettings').textContent='保存失败';
+      $('keyHint').textContent='保存失败：'+e;
+    }
+    setTimeout(()=>$('saveSettings').textContent='保存',1600);
   };
-  $('testVoice').onclick=()=>{settings.voice=$('voice').value;speak('Hello, this is Wuglow. 你好，这是无感翻译。','en','speakDst');};
+  $('testVoice').onclick=()=>{settings.voiceId=$('voice').value;speak('Hello, this is Wuglow. 你好，这是无感翻译。','en','speakDst',$('voiceHint'));};
   $('translate').onclick=runMain;
   let timer; $('src').oninput=()=>{ if(!settings.autoTranslate) return; clearTimeout(timer); timer=setTimeout(runMain,700); };
-  $('speakSrc').onclick=()=>current&&speak(current.source,current.srcLang,'speakSrc');
-  $('speakDst').onclick=()=>current&&speak(current.result,current.tgtLang,'speakDst');
+  $('speakSrc').onclick=()=>current&&speak(current.source,current.srcLang,'speakSrc',$('status'));
+  $('speakDst').onclick=()=>current&&speak(current.result,current.tgtLang,'speakDst',$('status'));
   $('copyDst').onclick=()=>current&&navigator.clipboard.writeText(current.result);
   $('fav').onclick=()=>{ if(current){ current.fav=!current.fav; $('fav').textContent=current.fav?'★ 已收藏':'☆ 收藏'; saveHistory(current);} };
   $('search').oninput=renderHistory;
   $('clearHist').onclick=()=>{ if(confirm('清空全部历史？')){history=[];store.set('history',history);renderHistory();renderStats();} };
   $('demoPopup').onclick=async()=>{
-    const text = await invoke('read_clipboard').catch(()=> 'Success');
+    const sel = await invoke('get_selection',{allowClipboardFallback:true}).catch(()=>null);
+    const payload = sel || {text:'Success',source:'clipboard',app_context:null};
     const w = T.window.getAllWindows ? (await T.window.getAllWindows()).find(w=>w.label==='popup') : null;
-    if(w){ await w.show(); await w.setFocus(); await T.event.emitTo('popup','popup-text',text||'Success'); }
+    if(w){ await w.show(); await w.setFocus(); await T.event.emitTo('popup','popup-text',payload); }
   };
   async function ocrFile(file){
     const buf = await file.arrayBuffer();
@@ -138,6 +216,21 @@ if(new URLSearchParams(location.search).has('popup')){
       current = await doTranslate(text); $('ocrDst').textContent=current.result; saveHistory(current); renderStats();
     }catch(e){ $('ocrText').textContent='OCR 失败：'+e; }
   }
+  $('captureOcr').onclick=async()=>{
+    const win=T.window.getCurrentWindow();
+    $('ocrText').textContent='截图识别中…';
+    try{
+      await win.hide();
+      await new Promise(r=>setTimeout(r,350));
+      const r=await invoke('capture_screen_ocr',{monitorIndex:null,language:null});
+      const img=$('ocrPreview');
+      img.src='data:image/png;base64,'+r.png_base64; img.style.display='block';
+      $('ocrText').textContent=r.text+(r.language?'\n（OCR 语言：'+r.language+'）':'');
+      current=await doTranslate(r.text); $('ocrDst').textContent=current.result;
+      saveHistory(current); renderStats();
+    }catch(e){ $('ocrText').textContent='截图 OCR 失败：'+e; }
+    finally{ await win.show(); await win.setFocus(); }
+  };
   $('drop').onclick=()=>$('drop').focus();
   document.addEventListener('paste',e=>{
     const f=[...(e.clipboardData?.files||[])].find(f=>f.type.startsWith('image/'));
@@ -145,7 +238,7 @@ if(new URLSearchParams(location.search).has('popup')){
   });
   $('drop').ondragover=e=>e.preventDefault();
   $('drop').ondrop=e=>{e.preventDefault(); const f=e.dataTransfer.files[0]; if(f) ocrFile(f);};
-  $('ocrSpeak').onclick=()=>current&&speak(current.result,current.tgtLang,'speakDst');
+  $('ocrSpeak').onclick=()=>current&&speak(current.result,current.tgtLang,'speakDst',$('ocrText'));
   $('ocrCopy').onclick=()=>current&&navigator.clipboard.writeText(current.result);
   if(T) T.event.listen('goto',e=>document.querySelector(`[data-page="${e.payload}"]`)?.click());
   renderHistory(); renderStats();

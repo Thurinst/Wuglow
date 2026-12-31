@@ -52,7 +52,10 @@
   </label>
 
   <label class="check"><input type="checkbox" id="bilingual"> 双语对照（原文下面显示译文；取消则只显示译文）</label>
-  <label class="check"><input type="checkbox" id="autoTranslate"> 打开网页自动翻译整页（默认关，建议手动 Alt+T）</label>
+  <label class="check"><input type="checkbox" id="allSites"> 所有网站划词自动弹出（需授予网站访问权限）</label>
+  <div class="hint">默认不申请全站权限：选中文字后按 Alt+Q 或右键翻译，Alt+T 翻译整页照常。开启此项后划词自动弹小窗；关闭即撤销权限，回到按需模式。</div>
+  <label class="check"><input type="checkbox" id="autoTranslate"> 打开网页自动翻译整页（默认关，建议手动 Alt+T；需同时开启上一项）</label>
+  <div class="hint" id="nativeStatus">桌面连接状态检测中…</div>
 
   <div class="hint">源语言自动识别；选中文字与目标语言相同时自动翻转（中文→英文，其余→中文），不会翻出原文。</div>
 

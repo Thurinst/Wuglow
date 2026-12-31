@@ -2,6 +2,12 @@
 // content.js 只发消息，不直接 fetch 翻译接口。
 // v1.1.0：多语言目标（自动识别源语言 + 同语言翻转）、划词历史/收藏/统计
 // （chrome.storage.local，key: wuglowHistory / wuglowStats）。
+// v1.2.0（架构文档 §5）：权限收窄——不再常驻 <all_urls>，用户触发时
+// activeTab + scripting 按需注入；全站划词/自动翻译走 optional 权限
+// 动态注册。翻译/收藏事件经 native messaging 写桌面 L0（native.js），
+// 未连接时离线队列暂存（上限 1000 条）。
+
+importScripts('native.js');
 
 const DEFAULTS = {
   engine: 'googleFree', // googleFree | openAI | deepL
@@ -169,6 +175,98 @@ async function translateBatch(texts, cfg) {
   return out;
 }
 
+// ---------- L0 事件（架构文档 §5.2 event.record） ----------
+// app_context 只传域名：由 sender.tab.url 在后台解析，不信 content 传的
+// 完整 URL，路径/查询串永不进记忆库。context_text 默认不采集、不带。
+const EVENT_ENTRIES = new Set(['selection', 'double_click', 'copy', 'context_menu', 'full_page']);
+
+function hostnameOf(sender) {
+  try {
+    const url = new URL(sender?.tab?.url || sender?.url || '');
+    return url.hostname || '';
+  } catch (_) {
+    return '';
+  }
+}
+
+function buildEvent({ action, entry, surface, lang, targetLang, translationText, engine, appContext }) {
+  const text = String(surface || '');
+  const payload = {
+    idempotency_key: wuglowUuid(),
+    action, // translate | save（收藏）| dismiss（取消收藏）
+    source: 'browser_extension',
+    entry: EVENT_ENTRIES.has(entry) ? entry : 'selection',
+    surface: text,
+    lang,
+    target_lang: targetLang,
+    translation_text: String(translationText || ''),
+    engine,
+    app_context: appContext || '',
+  };
+  // lemma 只给短词/短语做小写归一，长句不编造
+  const lemma = text.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (lemma && lemma.length <= 80) payload.lemma = lemma;
+  return payload;
+}
+
+// 事件写入失败不影响翻译/收藏本身，但不静默：记日志，队列状态可在弹窗看。
+function recordEvents(payloads) {
+  if (!payloads.length) return;
+  wuglowRecordEvents(payloads).catch(e => console.warn('[wuglow] 事件入队失败', e));
+}
+
+// ---------- 按需注入（activeTab + scripting，替代 <all_urls> 常驻） ----------
+// 触发来源（弹窗按钮/快捷键/右键菜单）都带 activeTab 临时授权。
+// 已注入（全站权限动态注册或先前按需注入）则 ping 通，直接发消息。
+async function sendToTab(tabId, message) {
+  try {
+    await chrome.tabs.sendMessage(tabId, { type: 'ping' });
+  } catch (_) {
+    // 尚未注入：先打标记避免 content 的自动翻译与本次手动触发叠加，
+    // 再注入样式与脚本。受限页面（chrome://、扩展商店等）会在此抛错。
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => { window.__wuglowOnDemand = true; },
+    });
+    await chrome.scripting.insertCSS({ target: { tabId }, files: ['styles.css'] });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['content.js'] });
+  }
+  await chrome.tabs.sendMessage(tabId, message);
+}
+
+async function sendToActiveTab(message) {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id) throw new Error('找不到当前标签页');
+  await sendToTab(tab.id, message);
+}
+
+// ---------- 全站划词/自动翻译：optional 权限 + 动态注册 ----------
+// 用户在设置页主动开启并授予 https://*/* 后才注册常驻 content script；
+// 撤销权限（设置页关或浏览器里撤）时注销，回到按需注入模式。
+const ALL_SITES_ORIGIN = 'https://*/*';
+const CONTENT_SCRIPT_ID = 'wuglow-content';
+
+async function syncContentScriptRegistration() {
+  const granted = await chrome.permissions.contains({ origins: [ALL_SITES_ORIGIN] });
+  const registered = await chrome.scripting.getRegisteredContentScripts({ ids: [CONTENT_SCRIPT_ID] });
+  if (granted && !registered.length) {
+    await chrome.scripting.registerContentScripts([{
+      id: CONTENT_SCRIPT_ID,
+      js: ['content.js'],
+      css: ['styles.css'],
+      matches: [ALL_SITES_ORIGIN],
+      runAt: 'document_idle',
+      persistAcrossSessions: true,
+    }]);
+  } else if (!granted && registered.length) {
+    await chrome.scripting.unregisterContentScripts({ ids: [CONTENT_SCRIPT_ID] });
+  }
+  return granted;
+}
+
+chrome.permissions.onAdded.addListener(() => { syncContentScriptRegistration().catch(() => {}); });
+chrome.permissions.onRemoved.addListener(() => { syncContentScriptRegistration().catch(() => {}); });
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     const cfg = { ...DEFAULTS, ...(await chrome.storage.sync.get(DEFAULTS)) };
@@ -181,11 +279,29 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         engine: cfg.engine, fav: false, ts: Date.now(),
       };
       await recordHistory(entry, { translateCount: 1 });
+      // 翻译成功才写 L0（与桌面统计口径一致）
+      recordEvents([buildEvent({
+        action: 'translate', entry: msg.entry, surface: msg.text,
+        lang: src, targetLang: tgt, translationText: text,
+        engine: cfg.engine, appContext: hostnameOf(sender),
+      })]);
       sendResponse({ ok: true, text, srcLang: src, tgtLang: tgt, historyId: entry.id });
     } else if (msg.type === 'translateBatch') {
       const texts = await translateBatch(msg.texts, cfg);
       // 全文翻译只计统计、不进划词历史（段落太多会冲掉划词记录）
       await recordHistory(null, { translateCount: texts.filter(Boolean).length });
+      const appContext = hostnameOf(sender);
+      recordEvents(msg.texts
+        .map((surface, i) => ({ surface, translation: texts[i] }))
+        .filter(({ translation }) => translation)
+        .map(({ surface, translation }) => {
+          const { src, tgt } = resolveTarget(surface, cfg.target);
+          return buildEvent({
+            action: 'translate', entry: 'full_page', surface,
+            lang: src, targetLang: tgt, translationText: translation,
+            engine: cfg.engine, appContext,
+          });
+        }));
       sendResponse({ ok: true, texts });
     } else if (msg.type === 'toggleFavorite') {
       const { history } = await getLocal();
@@ -194,6 +310,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (!item) { sendResponse({ ok: false, error: '历史里找不到这条' }); return; }
       item.fav = !item.fav;
       await chrome.storage.local.set({ wuglowHistory: history });
+      recordEvents([buildEvent({
+        action: item.fav ? 'save' : 'dismiss', entry: 'selection',
+        surface: item.source, lang: item.srcLang, targetLang: item.tgtLang,
+        translationText: item.result, engine: item.engine,
+        appContext: hostnameOf(sender),
+      })]);
       sendResponse({ ok: true, fav: item.fav });
     } else if (msg.type === 'recordSpeak') {
       const key = msg.kind === 'source' ? 'speakSourceCount' : 'speakResultCount';
@@ -203,21 +325,37 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse({ ok: true, ...(await getLocal()) });
     } else if (msg.type === 'getSettings') {
       sendResponse({ ok: true, settings: cfg });
+    } else if (msg.type === 'getNativeStatus') {
+      sendResponse({ ok: true, native: await wuglowNativeStatus() });
+    } else if (msg.type === 'togglePageTab') {
+      // 弹窗按钮：注入/发送失败要回给弹窗明示，不再点完就关装作成功
+      await sendToActiveTab({ type: 'togglePage' });
+      sendResponse({ ok: true });
+    } else if (msg.type === 'syncContentScript') {
+      sendResponse({ ok: true, allSites: await syncContentScriptRegistration() });
     }
   })().catch(e => sendResponse({ ok: false, error: String(e.message || e) }));
   return true; // 异步回包
 });
 
 chrome.commands.onCommand.addListener(async (command) => {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!tab?.id) return;
-  if (command === 'toggle-translate') chrome.tabs.sendMessage(tab.id, { type: 'togglePage' });
-  if (command === 'translate-selection') chrome.tabs.sendMessage(tab.id, { type: 'translateSelection' });
+  try {
+    if (command === 'toggle-translate') await sendToActiveTab({ type: 'togglePage' });
+    if (command === 'translate-selection') {
+      await sendToActiveTab({ type: 'translateSelection', entry: 'selection' });
+    }
+  } catch (e) {
+    console.warn('[wuglow] 快捷键注入失败（受限页面？）', e);
+  }
 });
 
-chrome.contextMenus.onClicked.addListener((info, tab) => {
+chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId === 'translate-selection' && tab?.id) {
-    chrome.tabs.sendMessage(tab.id, { type: 'translateSelection' });
+    try {
+      await sendToTab(tab.id, { type: 'translateSelection', entry: 'context_menu' });
+    } catch (e) {
+      console.warn('[wuglow] 右键菜单注入失败（受限页面？）', e);
+    }
   }
 });
 
@@ -225,4 +363,11 @@ chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.create({
     id: 'translate-selection', title: '翻译选中文字', contexts: ['selection'],
   });
+  syncContentScriptRegistration().catch(() => {});
+  wuglowFlushQueue().catch(() => {});
 });
+
+// Service Worker 每次唤醒都对齐一次动态注册并尝试补发离线队列
+// （桌面未运行时 connect 快速失败，事件继续暂存本地）。
+syncContentScriptRegistration().catch(() => {});
+wuglowFlushQueue().catch(() => {});

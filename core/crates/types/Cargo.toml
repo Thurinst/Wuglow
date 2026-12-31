@@ -1,0 +1,12 @@
+[package]
+name = "wuglow-types"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Wuglow shared domain types: events, languages, engines, voices, errors. No IO, no platform code."
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

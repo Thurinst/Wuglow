@@ -1,0 +1,13 @@
+[package]
+name = "wuglow-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Wuglow MCP read-only tool logic: five scopes, audit, rate limiting. Transport-agnostic."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+wuglow-types.workspace = true
+wuglow-settings.workspace = true
+wuglow-memory.workspace = true
