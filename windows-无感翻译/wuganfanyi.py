@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-无感翻译 Wuglow — Windows 版 v2.0.0
+无感翻译 Wuglow — Windows 版 v2.1.0
 ============================
 Mac 版「无感翻译」的 Windows 移植：选中文字就翻译，免费机翻开箱即用，
 也可接自己的 AI / DeepL API。
@@ -10,7 +10,7 @@ Mac 版「无感翻译」的 Windows 移植：选中文字就翻译，免费机�
 只需要装 Python 3.8+（去 python.org 下），不用装任何第三方库，
 全部只用标准库（tkinter + ctypes + urllib + json）。
 
-功能（v2.0.0）：
+功能（v2.1.0）：
 - 划词翻译（唯一触发方式）：鼠标拖拽选中英文后自动翻译出悬浮窗；
   设置里可关掉自动翻，改为选中后浮一个蓝色「译」按钮，点了才翻。
   注意：不再监听剪贴板，复制（Ctrl+C）不会触发翻译。
@@ -23,6 +23,13 @@ Mac 版「无感翻译」的 Windows 移植：选中文字就翻译，免费机�
 - 主窗口：白底蓝主色现代界面；输入翻译、历史记录（双击回填）、生词本
   （★ 收藏）、CSV / Anki 导出、多引擎对照、润色模式。
 - 翻译源：Google 免费（默认，不用 Key）/ AI 大模型（OpenAI 兼容）/ DeepL。
+- 多语言目标（v2.1.0）：自动识别源语言，目标可选中/英/日/韩/法/德/西/俄，
+  三引擎语言代码映射齐全；源与目标同语言时自动翻转（中文→英文，其余→中文）。
+  同语言 AI 润色保留为设置项（默认关，关时走翻转）。
+- 朗读（v2.1.0）：主窗口 + 悬浮窗「读原文/读译文」，走 Windows SAPI 系统语音，
+  按文本语言选音色（无对应音色时用默认音色）。
+- 统计（v2.1.0）：翻译/朗读原文/朗读译文计数持久化到 wuganfanyi-stats.json，
+  主窗口状态栏上方展示。
 - 单实例：重复启动时唤起已有窗口，不多开。
 
 打包成 .exe（在 Windows 上）：
@@ -66,7 +73,7 @@ BRAND = "Wuglow"  # 英文品牌名（原 Glide，2026-12-21 改名）
 # 更新检测：新仓库优先，旧仓库重定向兜底；产物名双名兼容
 UPDATE_REPOS = ["Thurinst/Wuglow", "Thurinst/Glide"]
 UPDATE_ASSET_PREFIXES = ("Wuglow-", "Glide-")
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 
 
 def check_for_update():
@@ -126,6 +133,8 @@ HISTORY_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                             "wuganfanyi-history.json")
 FAVORITES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                               "wuganfanyi-favorites.json")
+STATS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                          "wuganfanyi-stats.json")
 HISTORY_MAX = 200
 FAVORITES_MAX = 500
 
@@ -134,16 +143,72 @@ ENGLISH_RE = re.compile(r"[A-Za-z]")
 WORD_RE = re.compile(r"^[A-Za-z][A-Za-z'\-]{1,29}$")
 
 
-def target_lang_for(text, target):
-    """目标语言：target 不是 auto 就用它；auto 时含中文翻英文，否则翻中文。"""
-    if target and target != "auto":
-        return target
-    return "en" if CJK_RE.search(text) else "zh-CN"
+# 目标语言表：三引擎映射。google=tl 代码，deepl=target_lang，
+# ai=提示词语言名，bcp47=SAPI 朗读音色 culture 前缀。
+LANGS = {
+    "zh-CN": {"label": "中文", "google": "zh-CN", "deepl": "ZH",
+              "ai": "Simplified Chinese", "bcp47": "zh-CN"},
+    "en": {"label": "英文", "google": "en", "deepl": "EN-US",
+           "ai": "English", "bcp47": "en-US"},
+    "ja": {"label": "日文", "google": "ja", "deepl": "JA",
+           "ai": "Japanese", "bcp47": "ja-JP"},
+    "ko": {"label": "韩文", "google": "ko", "deepl": "KO",
+           "ai": "Korean", "bcp47": "ko-KR"},
+    "fr": {"label": "法文", "google": "fr", "deepl": "FR",
+           "ai": "French", "bcp47": "fr-FR"},
+    "de": {"label": "德文", "google": "de", "deepl": "DE",
+           "ai": "German", "bcp47": "de-DE"},
+    "es": {"label": "西班牙文", "google": "es", "deepl": "ES",
+           "ai": "Spanish", "bcp47": "es-ES"},
+    "ru": {"label": "俄文", "google": "ru", "deepl": "RU",
+           "ai": "Russian", "bcp47": "ru-RU"},
+}
+TARGET_OPTIONS = [("auto", "自动")] + [(k, v["label"]) for k, v in LANGS.items()]
 
 
 def detect_lang(text):
-    """粗略判断输入语言：含中文即中文，否则英文。"""
-    return "zh" if CJK_RE.search(text) else "en"
+    """自动识别源语言：先看文字系统（假名/谚文/西里尔/汉字），拉丁字母再用
+    变音符号 + 常见虚词粗分法/德/西，其余按英文。识别只决定翻转与朗读音色，
+    引擎侧仍由引擎自己判源语言（Google sl=auto / DeepL 不传 source_lang）。"""
+    t = text or ""
+    if re.search(r"[\u3040-\u30ff]", t):
+        return "ja"
+    if re.search(r"[\uac00-\ud7a3]", t):
+        return "ko"
+    if re.search(r"[\u0400-\u04ff]", t):
+        return "ru"
+    if CJK_RE.search(t):
+        return "zh-CN"
+    low = " " + t.lower() + " "
+
+    def score(words):
+        return sum(1 for w in words if " " + w + " " in low)
+
+    fr = score(["le", "la", "les", "des", "est", "je", "vous", "merci",
+                "bonjour"]) + (1 if re.search(r"[àâçéèêëîïôùûüÿœæ]", low) else 0)
+    de = score(["der", "die", "das", "und", "ist", "ich", "nicht", "danke",
+                "guten"]) + (1 if re.search(r"[äöüß]", low) else 0)
+    es = score(["el", "los", "las", "una", "gracias", "hola", "por",
+                "para"]) + (1 if re.search(r"[áéíóúñ¡¿]", low) else 0)
+    best = max(fr, de, es)
+    if best >= 2:
+        return "fr" if fr == best else "de" if de == best else "es"
+    return "en"
+
+
+def resolve_target(text, target):
+    """返回 (源语言, 实际目标语言)。target=auto：中文→英文，其余→中文；
+    具体目标与源语言相同：翻转（中文→英文，其余→中文），不翻出原文。"""
+    src = detect_lang(text)
+    if not target or target == "auto" or target not in LANGS:
+        return src, ("en" if src == "zh-CN" else "zh-CN")
+    if target == src:
+        return src, ("en" if src == "zh-CN" else "zh-CN")
+    return src, target
+
+
+def target_lang_for(text, target):
+    return resolve_target(text, target)[1]
 
 
 def is_english_text(text):
@@ -152,10 +217,11 @@ def is_english_text(text):
 
 
 def is_polish_case(text, cfg):
-    """输入语言与目标语言相同时走润色，不走翻译。"""
-    target = target_lang_for(text, cfg.get("target", "auto"))
-    target_short = "en" if target == "en" else "zh"
-    return detect_lang(text) == target_short
+    """同语言润色（设置 polishSameLang 开时才走，默认关=同语言自动翻转）。"""
+    if not cfg.get("polishSameLang"):
+        return False
+    target = cfg.get("target", "auto")
+    return target in LANGS and detect_lang(text) == target
 
 
 # ---------------------------------------------------------------------------
@@ -167,7 +233,8 @@ DEFAULT_SETTINGS = {
     "apiKey": "",
     "model": "gpt-4o-mini",
     "deepLKey": "",
-    "target": "auto",                # auto | zh-CN | en
+    "target": "auto",                # auto | zh-CN | en | ja | ko | fr | de | es | ru
+    "polishSameLang": False,         # 同语言时 AI 润色（默认关：同语言自动翻转）
     "selectTranslate": True,         # 划词翻译：开=选中英文直接翻，关=选中后点「译」按钮再翻
     "hoverTranslate": False,         # 悬停取词：鼠标停在英文单词上自动翻译
     "hoverDelayMs": 500,             # 悬停延时（毫秒，200-1000）
@@ -204,7 +271,7 @@ class TranslateError(Exception):
 
 def google_translate(text, target, timeout=15):
     """Google 免费机翻，无需 Key。"""
-    tl = "en" if target == "en" else "zh-CN"
+    tl = LANGS.get(target, LANGS["zh-CN"])["google"]
     qs = urllib.parse.urlencode({
         "client": "gtx", "sl": "auto", "tl": tl, "dt": "t",
         "q": text,
@@ -257,7 +324,7 @@ def _openai_chat(messages, cfg, temperature=0.2, timeout=30):
 
 def openai_translate(text, target, cfg, timeout=30):
     """AI 大模型（OpenAI 兼容：OpenAI / DeepSeek / 通义）。"""
-    target_name = "English" if target == "en" else "Simplified Chinese"
+    target_name = LANGS.get(target, LANGS["zh-CN"])["ai"]
     return _openai_chat([
         {"role": "system",
          "content": "You are a professional translator. Translate the user text into %s. "
@@ -271,7 +338,7 @@ def openai_polish(text, target, cfg, timeout=30):
     """润色：输入与目标语言相同时调用 AI 润色（Google / DeepL 没有润色接口）。"""
     if not cfg.get("apiKey"):
         raise TranslateError("润色需要配置 AI Key")
-    lang_name = "English" if target == "en" else "Simplified Chinese"
+    lang_name = LANGS.get(target, LANGS["zh-CN"])["ai"]
     return _openai_chat([
         {"role": "system",
          "content": "You are a professional writing coach. Polish the user text in %s "
@@ -287,7 +354,7 @@ def deepl_translate(text, target, cfg, timeout=30):
     key = cfg.get("deepLKey") or ""
     if not key:
         raise TranslateError("请先在设置里填写 DeepL Key")
-    tl = "EN-US" if target == "en" else "ZH"
+    tl = LANGS.get(target, LANGS["zh-CN"])["deepl"]
     host = "https://api-free.deepl.com" if key.endswith(":fx") else "https://api.deepl.com"
     body = urllib.parse.urlencode(
         {"auth_key": key, "text": text, "target_lang": tl}).encode("utf-8")
@@ -390,6 +457,61 @@ def save_favorites(items):
             json.dump(items[:FAVORITES_MAX], f, ensure_ascii=False, indent=2)
     except Exception as e:
         print("保存生词本失败：", e, file=sys.stderr)
+
+EMPTY_STATS = {"translateCount": 0, "speakSourceCount": 0,
+               "speakResultCount": 0}
+
+
+def load_stats():
+    try:
+        with open(STATS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        out = dict(EMPTY_STATS)
+        if isinstance(data, dict):
+            out.update({k: int(data[k]) for k in EMPTY_STATS
+                        if isinstance(data.get(k), (int, float))})
+        return out
+    except Exception:
+        return dict(EMPTY_STATS)
+
+
+def save_stats(stats):
+    try:
+        with open(STATS_FILE, "w", encoding="utf-8") as f:
+            json.dump(stats, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        print("保存统计失败：", e, file=sys.stderr)
+
+
+def speak_text(text, lang):
+    """Windows SAPI 系统语音朗读（PowerShell System.Speech，标准库子进程）。
+    按语言 culture 前缀选音色，无对应音色用默认音色；文本经环境变量传入，
+    不拼进命令，避免引号注入。非 Windows 返回 False。"""
+    if sys.platform != "win32" or not (text or "").strip():
+        return False
+    culture = LANGS.get(lang, LANGS["en"])["bcp47"]
+    script = (
+        "Add-Type -AssemblyName System.Speech; "
+        "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+        "$v = $s.GetInstalledVoices() | Where-Object { "
+        "$_.VoiceInfo.Culture.Name -like ($env:WUGLOW_TTS_LANG + '*') } | "
+        "Select-Object -First 1; "
+        "if ($v) { $s.SelectVoice($v.VoiceInfo.Name) }; "
+        "$s.Speak($env:WUGLOW_TTS_TEXT)"
+    )
+    env = dict(os.environ, WUGLOW_TTS_TEXT=text, WUGLOW_TTS_LANG=culture)
+    exe = shutil.which("powershell") or shutil.which("pwsh")
+    if not exe:
+        return False
+    try:
+        subprocess.Popen(
+            [exe, "-NoProfile", "-NonInteractive", "-Command", script],
+            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return True
+    except Exception:
+        return False
+
 
 # ---------------------------------------------------------------------------
 # Win32 小工具（ctypes，只用标准库；非 Windows 上不调用）
@@ -821,7 +943,7 @@ def ocr_image_file(image_path, timeout=60):
 # ---------------------------------------------------------------------------
 # UI 样式助手（扁平圆角风格：白底 + 蓝主色 + 微软雅黑）
 # ---------------------------------------------------------------------------
-def _flat_button(parent, text, command, primary=False, font_size=10):
+def _flat_button(parent, text, command, primary=False, font_size=10, padx=14):
     """扁平按钮：主按钮蓝底白字，次按钮浅灰底深字；悬停时加深。"""
     bg = COLOR_PRIMARY if primary else COLOR_BTN_BG
     fg = "#ffffff" if primary else "#333333"
@@ -830,7 +952,7 @@ def _flat_button(parent, text, command, primary=False, font_size=10):
                     font=(FONT, font_size), relief="flat", borderwidth=0,
                     cursor="hand2", bg=bg, fg=fg,
                     activebackground=hover_bg, activeforeground=fg,
-                    padx=14, pady=6)
+                    padx=padx, pady=6)
 
     def on_enter(_e):
         btn.config(bg=hover_bg)
@@ -865,10 +987,11 @@ def _styled_entry(parent, width=52, show=""):
 # 单例：任何一次新内容显示前先把旧窗口藏起来，绝不叠加。
 # ---------------------------------------------------------------------------
 class PopupWindow:
-    def __init__(self, root, cfg, on_favorite=None):
+    def __init__(self, root, cfg, on_favorite=None, on_speak=None):
         self.root = root
         self.cfg = cfg
         self.on_favorite = on_favorite
+        self.on_speak = on_speak
         self.win = None
         self._orig_label = None
         self._result_label = None
@@ -909,11 +1032,16 @@ class PopupWindow:
 
         btn_row = tk.Frame(pad, bg="#ffffff")
         btn_row.pack(fill="x", pady=(8, 0))
-        _flat_button(btn_row, "复制译文", self._copy_result,
-                     primary=True).pack(side="left")
-        _flat_button(btn_row, "★ 收藏", self._favorite).pack(
-            side="left", padx=(8, 0))
-        _flat_button(btn_row, "关闭 (Esc)", self.close).pack(side="right")
+        _flat_button(btn_row, "复制", self._copy_result,
+                     primary=True, font_size=9, padx=8).pack(side="left")
+        _flat_button(btn_row, "★ 收藏", self._favorite,
+                     font_size=9, padx=8).pack(side="left", padx=(6, 0))
+        _flat_button(btn_row, "读原文", lambda: self._speak("source"),
+                     font_size=9, padx=8).pack(side="left", padx=(6, 0))
+        _flat_button(btn_row, "读译文", lambda: self._speak("result"),
+                     font_size=9, padx=8).pack(side="left", padx=(6, 0))
+        _flat_button(btn_row, "关闭", self.close,
+                     font_size=9, padx=8).pack(side="right")
         self.win = win
 
     def _hide_existing(self):
@@ -932,6 +1060,14 @@ class PopupWindow:
             return
         if self.on_favorite:
             self.on_favorite(self._orig_text, self._result_text)
+
+    def _speak(self, kind):
+        text = self._orig_text if kind == "source" else self._result_text
+        if not text:
+            self._status_label.config(text="没有可朗读的文字")
+            return
+        if self.on_speak:
+            self.on_speak(kind, self._orig_text, self._result_text)
 
     def set_status(self, text):
         if self._status_label is not None and self._status_label.winfo_exists():
@@ -1218,8 +1354,10 @@ class MainApp:
         self.favorites = load_favorites()
         self._fav_keys = {(it.get("source", ""), it.get("result", ""))
                           for it in self.favorites}
+        self.stats = load_stats()
         self.popup = PopupWindow(root, self.cfg,
-                                 on_favorite=self._favorite_from_popup)
+                                 on_favorite=self._favorite_from_popup,
+                                 on_speak=self._speak_from_popup)
         self.popbutton = PopButton(root, on_click=self._translate_and_popup)
         self._uia = UIAWordGetter() if self._win32 else None
         self._mouse_hook = None
@@ -1240,6 +1378,7 @@ class MainApp:
         self._refresh_history_list()
         self._refresh_favorites_list()
         self._update_engine_label()
+        self._refresh_stats_label()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         # Esc：主窗口有焦点时也能关掉悬浮窗（悬浮窗自己也绑了 Esc）
         self.root.bind("<Escape>", self._on_escape)
@@ -1294,10 +1433,12 @@ class MainApp:
         top.pack(fill="x", padx=16, pady=(8, 0))
         tk.Label(top, text="目标语言：", font=(FONT, 10),
                  bg=COLOR_BG, fg="#333333").pack(side="left")
-        self.target_var = tk.StringVar(value=self.cfg.get("target", "auto"))
+        cur_target = self.cfg.get("target", "auto")
+        cur_label = dict(TARGET_OPTIONS).get(cur_target, "自动")
+        self.target_var = tk.StringVar(value="%s %s" % (cur_target, cur_label))
         target_menu = ttk.Combobox(
-            top, textvariable=self.target_var, width=10, state="readonly",
-            values=["auto", "zh-CN", "en"])
+            top, textvariable=self.target_var, width=14, state="readonly",
+            values=["%s %s" % (code, label) for code, label in TARGET_OPTIONS])
         target_menu.pack(side="left")
         target_menu.bind("<<ComboboxSelected>>", self._on_target_changed)
         self.engine_label = tk.Label(top, text="", font=(FONT, 10),
@@ -1311,7 +1452,7 @@ class MainApp:
                        command=self._on_compare_changed).pack(side="right")
 
         # 输入
-        tk.Label(root, text="输入（中文↔英文自动检测）：",
+        tk.Label(root, text="输入（源语言自动识别，同语言自动翻转）：",
                  font=(FONT, 10), bg=COLOR_BG, fg="#333333").pack(
             anchor="w", padx=16, pady=(10, 0))
         self.input_text = _styled_text(root, 5)
@@ -1327,6 +1468,10 @@ class MainApp:
             side="left", padx=(8, 0))
         _flat_button(btn_row, "清空", self._clear_main).pack(
             side="left", padx=(8, 0))
+        _flat_button(btn_row, "读原文", lambda: self._speak_main("source")).pack(
+            side="left", padx=(8, 0))
+        _flat_button(btn_row, "读译文", lambda: self._speak_main("result")).pack(
+            side="left", padx=(8, 0))
         tk.Label(btn_row, text="Ctrl+Alt+D 翻译选中 · Ctrl+Alt+A 显示窗口 · Ctrl+Alt+S 截图翻译",
                  font=(FONT, 9), bg=COLOR_BG, fg=COLOR_TEXT_3).pack(side="right")
 
@@ -1337,6 +1482,9 @@ class MainApp:
         self.output_text.pack(fill="x", padx=16, pady=(4, 0))
         self.output_text.config(state="disabled")
 
+        self.stats_label = tk.Label(root, text="", font=(FONT, 9),
+                                    bg=COLOR_BG, fg=COLOR_TEXT_2, anchor="w")
+        self.stats_label.pack(fill="x", padx=16, pady=(6, 0))
         self.status_label = tk.Label(root, text="就绪", font=(FONT, 9),
                                      bg=COLOR_BG, fg=COLOR_TEXT_3, anchor="w")
         self.status_label.pack(fill="x", padx=16, pady=(6, 0))
@@ -1397,7 +1545,7 @@ class MainApp:
                      font_size=9).pack(side="right", padx=(0, 8))
 
     def _on_target_changed(self, _event=None):
-        self.cfg["target"] = self.target_var.get()
+        self.cfg["target"] = self.target_var.get().split(" ")[0]
         save_settings(self.cfg)
 
     def _on_compare_changed(self):
@@ -1415,6 +1563,44 @@ class MainApp:
 
     def _set_status(self, text):
         self.status_label.config(text=text)
+
+    # ----- 统计 / 朗读 -----
+    def _refresh_stats_label(self):
+        self.stats_label.config(
+            text="统计：已翻译 %d 次 · 朗读原文 %d 次 · 朗读译文 %d 次"
+                 " · 历史 %d 条 · 生词本 %d 条" % (
+                     self.stats.get("translateCount", 0),
+                     self.stats.get("speakSourceCount", 0),
+                     self.stats.get("speakResultCount", 0),
+                     len(self.history), len(self.favorites)))
+
+    def _bump_stat(self, key):
+        self.stats[key] = self.stats.get(key, 0) + 1
+        save_stats(self.stats)
+        self._refresh_stats_label()
+
+    def _speak(self, kind, source, result):
+        """kind=source 读原文（源语言音色），result 读译文（目标语言音色）。"""
+        src_lang, tgt_lang = resolve_target(
+            source, self.cfg.get("target", "auto"))
+        text = source if kind == "source" else result
+        lang = src_lang if kind == "source" else tgt_lang
+        if not (text or "").strip():
+            self._set_status("没有可朗读的文字")
+            return
+        if speak_text(text, lang):
+            self._bump_stat("speakSourceCount" if kind == "source"
+                            else "speakResultCount")
+            self._set_status("正在朗读（%s）" % LANGS[lang]["label"])
+        else:
+            self._set_status("朗读不可用（需 Windows SAPI 系统语音）")
+
+    def _speak_main(self, kind):
+        self._speak(kind, self.input_text.get("1.0", "end").strip(),
+                    self.output_text.get("1.0", "end").strip())
+
+    def _speak_from_popup(self, kind, source, result):
+        self._speak(kind, source, result)
 
     # ----- 主窗口翻译 -----
     def _translate_main(self):
@@ -1437,6 +1623,7 @@ class MainApp:
                 self._set_status("翻译失败：" + msg)
             return
         self._set_output(result)
+        self._bump_stat("translateCount")
         if kind == "polish":
             self._set_status("润色完成（AI）")
         elif kind == "compare":
@@ -1464,7 +1651,7 @@ class MainApp:
         def worker():
             try:
                 if is_polish_case(text, self.cfg):
-                    target = target_lang_for(text, self.cfg.get("target", "auto"))
+                    target = self.cfg.get("target", "auto")
                     result = openai_polish(text, target, self.cfg)
                     self.root.after(
                         0, lambda: on_done(text, result, None, "polish",
@@ -1499,8 +1686,11 @@ class MainApp:
 
     # ----- 历史 -----
     def _add_history(self, source, result, engine=None):
+        src_lang, tgt_lang = resolve_target(
+            source, self.cfg.get("target", "auto"))
         item = {"source": source, "result": result,
                 "engine": engine or self.cfg.get("engine", "googleFree"),
+                "srcLang": src_lang, "tgtLang": tgt_lang,
                 "time": time.strftime("%m-%d %H:%M")}
         self.history.insert(0, item)
         self.history = self.history[:HISTORY_MAX]
@@ -1667,7 +1857,7 @@ class MainApp:
     def _open_settings(self):
         dlg = tk.Toplevel(self.root)
         dlg.title("设置")
-        dlg.geometry("520x620")
+        dlg.geometry("520x660")
         dlg.configure(bg=COLOR_BG)
         dlg.transient(self.root)
         dlg.grab_set()
@@ -1725,6 +1915,11 @@ class MainApp:
                  font=(FONT, 9), bg=COLOR_BG, fg=COLOR_TEXT_3).pack(
             side="left", padx=(8, 0))
 
+        polish_var = tk.BooleanVar(value=self.cfg.get("polishSameLang", False))
+        tk.Checkbutton(dlg, text="同语言时 AI 润色（默认关：同语言自动翻转目标语言）",
+                       variable=polish_var, font=(FONT, 10), bg=COLOR_BG,
+                       fg="#333333", activebackground=COLOR_BG).pack(
+            anchor="w", padx=14, pady=(10, 0))
         orig_var = tk.BooleanVar(value=self.cfg.get("showOriginal", True))
         tk.Checkbutton(dlg, text="悬浮窗里同时显示原文",
                        variable=orig_var, font=(FONT, 10), bg=COLOR_BG,
@@ -1752,6 +1947,7 @@ class MainApp:
                 delay = 500
             self.cfg["hoverDelayMs"] = max(200, min(1000, delay))
             self.cfg["showOriginal"] = bool(orig_var.get())
+            self.cfg["polishSameLang"] = bool(polish_var.get())
             save_settings(self.cfg)
             self._update_engine_label()
             self.popup.cfg = self.cfg
@@ -1908,6 +2104,7 @@ class MainApp:
             note = "润色结果（AI）"
         elif kind == "compare":
             note = "多引擎对照"
+        self._bump_stat("translateCount")
         self.popup.show_result(text, result, note=note)
         for engine, res in items:
             self._add_history(text, res, engine=engine)

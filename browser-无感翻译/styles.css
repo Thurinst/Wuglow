@@ -13,7 +13,7 @@
 
 .immersive-lite-popup {
   z-index: 2147483647;
-  width: 320px;
+  width: 340px;
   max-width: 90vw;
   background: #fff;
   border: 1px solid #ddd;
@@ -39,7 +39,8 @@
 }
 .immersive-lite-popup .il-actions {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px;
   margin-top: 10px;
 }
 .immersive-lite-popup .il-actions button {

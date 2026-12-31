@@ -38,7 +38,7 @@
       if (el.querySelector('p, h1, h2, h3, h4, li')) continue;
       const text = (el.innerText || '').trim();
       if (text.length < 2 || text.length > 3000) continue;
-      if (!/[a-zA-Z\u4e00-\u9fff]/.test(text)) continue;
+      if (!/[a-zA-Z\u00c0-\u024f\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7a3\u0400-\u04ff]/.test(text)) continue;
       const rect = el.getBoundingClientRect();
       if (rect.height === 0 && rect.width === 0) continue; // 隐藏元素
       blocks.push({ el, text });
@@ -126,6 +126,17 @@
     showPopup(text, rect.left + window.scrollX, rect.bottom + window.scrollY);
   }
 
+  const BCP47 = { 'zh-CN': 'zh-CN', en: 'en-US', ja: 'ja-JP', ko: 'ko-KR', fr: 'fr-FR', de: 'de-DE', es: 'es-ES', ru: 'ru-RU' };
+
+  function speak(text, lang, kind) {
+    if (!text || text === '翻译中…') return;
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = BCP47[lang] || 'en-US';
+    speechSynthesis.speak(u);
+    chrome.runtime.sendMessage({ type: 'recordSpeak', kind }).catch(() => {});
+  }
+
   function showPopup(text, x, y) {
     hidePopup();
     popup = document.createElement('div');
@@ -135,36 +146,50 @@
       <div class="il-result">翻译中…</div>
       <div class="il-actions">
         <button class="il-copy">复制译文</button>
-        <button class="il-speak">朗读</button>
+        <button class="il-fav">☆ 收藏</button>
+        <button class="il-speak-src">朗读原文</button>
+        <button class="il-speak">朗读译文</button>
         <button class="il-close">✕</button>
       </div>`;
     popup.querySelector('.il-original').textContent = text.length > 120 ? text.slice(0, 120) + '…' : text;
-    popup.style.left = Math.min(x, window.innerWidth - 340) + 'px';
+    popup.style.left = Math.min(x, window.innerWidth - 360) + 'px';
     popup.style.top = (y + 8) + 'px';
     popup.style.position = 'absolute';
     document.body.appendChild(popup);
 
+    let resultText = '';
+    let srcLang = '';
+    let tgtLang = '';
+    let historyId = '';
     popup.querySelector('.il-close').onclick = hidePopup;
     popup.querySelector('.il-copy').onclick = async () => {
-      const t = popup.querySelector('.il-result').textContent;
-      if (t && t !== '翻译中…') {
-        await navigator.clipboard.writeText(t);
+      if (resultText) {
+        await navigator.clipboard.writeText(resultText);
         popup.querySelector('.il-copy').textContent = '已复制 ✓';
       }
     };
-    popup.querySelector('.il-speak').onclick = () => {
-      const t = popup.querySelector('.il-result').textContent;
-      if (!t || t === '翻译中…') return;
-      speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(t);
-      u.lang = /[\u4e00-\u9fff]/.test(t) ? 'zh-CN' : 'en-US';
-      speechSynthesis.speak(u);
+    popup.querySelector('.il-fav').onclick = async () => {
+      if (!resultText) return;
+      const res = await chrome.runtime.sendMessage({
+        type: 'toggleFavorite', historyId, source: text, result: resultText,
+      }).catch(() => null);
+      if (res?.ok && popup) popup.querySelector('.il-fav').textContent = res.fav ? '★ 已收藏' : '☆ 收藏';
     };
+    popup.querySelector('.il-speak-src').onclick = () => speak(text, srcLang, 'source');
+    popup.querySelector('.il-speak').onclick = () => speak(resultText, tgtLang, 'result');
 
     chrome.runtime.sendMessage({ type: 'translate', text })
       .then(res => {
         if (!popup) return;
-        popup.querySelector('.il-result').textContent = res?.ok ? res.text : ('翻译失败：' + (res?.error || '未知错误'));
+        if (res?.ok) {
+          resultText = res.text;
+          srcLang = res.srcLang || '';
+          tgtLang = res.tgtLang || '';
+          historyId = res.historyId || '';
+          popup.querySelector('.il-result').textContent = res.text;
+        } else {
+          popup.querySelector('.il-result').textContent = '翻译失败：' + (res?.error || '未知错误');
+        }
       })
       .catch(e => { if (popup) popup.querySelector('.il-result').textContent = '翻译失败：' + e.message; });
   }

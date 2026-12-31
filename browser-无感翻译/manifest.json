@@ -36,7 +36,7 @@
       "run_at": "document_idle"
     }
   ],
-  "description": "网页沉浸式双语翻译 + 划词翻译：免费机翻开箱即用，也可填自己的 AI / DeepL API。",
+  "description": "网页沉浸式双语翻译 + 划词翻译：多语言目标、历史/收藏/统计，免费机翻开箱即用，也可填自己的 AI / DeepL API。",
   "host_permissions": [
     "https://translate.googleapis.com/*",
     "https://api-free.deepl.com/*",
@@ -56,5 +56,5 @@
     "activeTab",
     "contextMenus"
   ],
-  "version": "1.0.0"
+  "version": "1.1.0"
 }

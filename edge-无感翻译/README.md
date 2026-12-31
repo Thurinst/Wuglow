@@ -1,10 +1,11 @@
-# 无感翻译 Wuglow — Edge 扩展
+# 无感翻译 Wuglow — Edge 扩展 v1.1.0
 
 沉浸式翻译平替，专为 Microsoft Edge 打包。Edge 与 Chrome 同为 Chromium 内核，所以扩展代码与 Chrome 版完全相同（Manifest V3），不用改一行代码就能在 Edge 里跑。
 
 - `Alt+T` 全文双语对照翻译，再按还原；划词自动弹小窗；`Alt+Q` 翻译选中
 - 翻译源：Google 免费（默认，不用 Key）/ AI 大模型（OpenAI 兼容）/ DeepL
 - 设置：点工具栏的「无感翻译 Wuglow」图标 → 设置，可换引擎、填自己的 API Key、开关双语对照和自动翻译
+- v1.1.0：多语言目标（自动识别源语言，目标中/英/日/韩/法/德/西/俄，同语言自动翻转）；划词历史/收藏/统计（`chrome.storage.local`），弹窗收藏与朗读原文/译文，工具栏弹窗看最近历史与计数，设置页导出/清空历史
 
 ## 安装（Edge）
 
@@ -26,4 +27,4 @@
 | 要质量好、翻长文/专业内容 | AI 大模型：DeepSeek `deepseek-chat` 便宜好用；OpenAI `gpt-4o-mini`；通义 `qwen-plus` |
 | 要最准的机翻 | DeepL（Free Key 以 `:fx` 结尾） |
 
-API Key 只存在浏览器同步存储，只发给你填的那个接口。
+API Key 只存在浏览器同步存储，只发给你填的那个接口。划词历史/收藏/统计存在 `chrome.storage.local`（只在本机）。

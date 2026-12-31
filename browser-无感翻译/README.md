@@ -1,11 +1,13 @@
-# 无感翻译 Wuglow（浏览器插件）
+# 无感翻译 Wuglow（浏览器插件）v1.1.0
 
 无感翻译：网页沉浸式双语翻译的平替：网页全文双语对照 + 划词弹窗。免费机翻开箱即用，也可填自己的 AI / DeepL API。
 
 ## 功能
 
 - **全文沉浸式翻译**：`Alt+T` 翻译整页，原文下面插入译文（双语对照），再按一次还原；也支持只显示译文模式
-- **划词翻译**：选中文字自动弹小窗，带复制译文、朗读；`Alt+Q` 也能触发
+- **划词翻译**：选中文字自动弹小窗，带复制译文、☆ 收藏、朗读原文、朗读译文；`Alt+Q` 也能触发
+- **多语言目标（v1.1.0）**：源语言自动识别，目标可选中/英/日/韩/法/德/西/俄（Google / AI / DeepL 三引擎语言代码映射齐全）；选中文字与目标同语言时自动翻转（中文→英文，其余→中文）
+- **历史 / 收藏 / 统计（v1.1.0）**：划词记录存 `chrome.storage.local`（最多 200 条）；工具栏弹窗看最近 5 条与翻译/朗读计数；设置页可导出历史 JSON、清空历史
 - **三种翻译源**
   1. **Google 免费机翻（默认，不用 Key）**
   2. **AI 大模型（OpenAI 兼容）**：OpenAI / DeepSeek / 通义等，填接口地址 + Key + 模型
@@ -42,10 +44,11 @@
 | AI 接口地址 | OpenAI：`https://api.openai.com/v1`；DeepSeek：`https://api.deepseek.com/v1`；通义：`https://dashscope.aliyuncs.com/compatible-mode/v1` |
 | AI API Key / 模型 | 如 `gpt-4o-mini`、`deepseek-chat`、`qwen-plus` |
 | DeepL Key | Free Key 以 `:fx` 结尾 |
+| 目标语言 | 自动（中文→英文，其余→中文）/ 中 / 英 / 日 / 韩 / 法 / 德 / 西 / 俄 |
 | 双语对照 | 开：原文+译文；关：只显示译文 |
 | 打开网页自动翻译 | 默认关，建议手动按 Alt+T |
 
-设置存在浏览器 `chrome.storage.sync`，会跟随浏览器账号同步，不上传给第三方；API Key 只发给你填的那个接口。
+设置存在浏览器 `chrome.storage.sync`，会跟随浏览器账号同步，不上传给第三方；API Key 只发给你填的那个接口。划词历史/收藏/统计存在 `chrome.storage.local`（只在本机，不同步）。
 
 ## 文件结构
 
