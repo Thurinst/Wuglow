@@ -1340,7 +1340,8 @@ final class MemoryQueryService {
         let start = windowStart(windowDays, now: now)
         return allStates()
             .filter {
-                ($0.tags.contains("hard_candidate") || $0.difficulty >= 0.3)
+                !$0.tags.contains("user_mastered")
+                    && ($0.tags.contains("hard_candidate") || $0.difficulty >= 0.3)
                     && ($0.lastSeenAt?.timeIntervalSince1970 ?? 0) >= start
             }
             .sorted { $0.difficulty > $1.difficulty }

@@ -506,8 +506,9 @@ final class ScreenshotOCR {
                       let image = await self.captureSelection(
                           rect, on: screen)
                 else {
-                    await MainActor.run {
-                        guard generation == self.previewGeneration,
+                    await MainActor.run { [weak self] in
+                        guard let self,
+                              generation == self.previewGeneration,
                               self.sessionGate.isCurrent(token: token)
                         else { return }
                         self.selectionView?.setPreview(
