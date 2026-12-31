@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>无感翻译</title>
+<link rel="stylesheet" href="styles.css"></head>
+<body>
+<div id="popup" hidden>
+  <div class="pop-head"><b>无感翻译</b><button id="popClose">✕</button></div>
+  <div id="popSrc" class="pop-src"></div>
+  <div id="popDst" class="pop-dst">翻译中…</div>
+  <div class="row"><button id="popSpeakSrc">🔊 原文</button><button id="popSpeakDst">🔊 译文</button><button id="popCopy">⧉ 复制</button><button id="popFav">☆</button></div>
+</div>
+<div id="app">
+  <aside>
+    <div class="brand">无感翻译<span>Wuglow</span></div>
+    <div class="group">翻译</div>
+    <button data-page="main" class="nav active">⇄ 主窗口</button>
+    <button data-page="popupPage" class="nav">➤ 划词弹窗</button>
+    <button data-page="ocr" class="nav">⌗ 截图翻译</button>
+    <div class="group">统计</div>
+    <button data-page="stats" class="nav">▥ 使用统计</button>
+    <div class="group">设置</div>
+    <button data-page="general" class="nav">⚙ 通用</button>
+    <button data-page="service" class="nav">◎ 翻译服务</button>
+    <button data-page="about" class="nav">ⓘ 关于</button>
+  </aside>
+  <main>
+    <section id="page-main" class="page active">
+      <h1>主窗口 <em>已实现</em></h1><p class="sub">自动识别语言，译到目标语言。Alt+D 划词（先复制）· Alt+A 主窗口 · Alt+S 截图</p>
+      <div class="card split">
+        <div class="hist"><input id="search" placeholder="搜索历史记录…"><div id="history"></div>
+          <div class="foot"><span id="histCount"></span><button id="clearHist">清空</button></div></div>
+        <div class="work">
+          <div class="row"><span class="pill">自动识别</span><span>→</span>
+            <select id="target"></select><span id="dirHint" class="hint"></span></div>
+          <textarea id="src" placeholder="输入或粘贴要翻译的文字…"></textarea>
+          <div id="dst" class="dst"></div>
+          <div class="row btns"><button id="translate" class="primary">翻译</button>
+            <button id="speakSrc">🔊 朗读原文</button><button id="speakDst">🔊 朗读译文</button>
+            <button id="copyDst">复制译文</button><button id="fav">☆ 收藏</button></div>
+          <div id="status" class="hint"></div>
+        </div>
+      </div>
+    </section>
+    <section id="page-popupPage" class="page"><h1>划词弹窗</h1>
+      <p class="sub">在任意应用选中文字按 Ctrl+C，再按 Alt+D，弹窗翻译剪贴板内容。</p>
+      <div class="card"><button id="demoPopup" class="primary">演示划词弹窗</button></div></section>
+    <section id="page-ocr" class="page"><h1>截图翻译</h1>
+      <p class="sub">Win+Shift+S 截图后回到这里按 Ctrl+V 粘贴，或拖入图片，Windows 自带 OCR 识别后翻译。</p>
+      <div class="card"><div id="drop">点击此处后 Ctrl+V 粘贴截图，或拖入图片</div>
+      <div id="ocrText" class="dst"></div><div id="ocrDst" class="dst"></div>
+      <div class="row btns"><button id="ocrSpeak">🔊 朗读译文</button><button id="ocrCopy">复制译文</button></div></div></section>
+    <section id="page-stats" class="page"><h1>使用统计</h1><div class="card" id="statsCard"></div></section>
+    <section id="page-general" class="page"><h1>通用</h1><div class="card">
+      <label>目标语言 <select id="target2"></select></label>
+      <label><input type="checkbox" id="autoTranslate"> 输入停顿自动翻译</label>
+      <p class="hint">快捷键：Alt+D 划词弹窗 · Alt+A 主窗口 · Alt+S 截图翻译</p></div></section>
+    <section id="page-service" class="page"><h1>翻译服务</h1><div class="card">
+      <label>引擎 <select id="engine"><option value="google">Google（免费）</option>
+        <option value="ai">AI 大模型（OpenAI 兼容）</option><option value="deepl">DeepL</option></select></label>
+      <label>API Key <input id="apiKey" type="password" placeholder="Google 不需要"></label>
+      <label>API 地址 <input id="apiBase" placeholder="https://api.deepseek.com/v1"></label>
+      <label>模型 <input id="model" placeholder="deepseek-chat"></label>
+      <label>音色选择 <select id="voice"></select></label>
+      <div class="row btns"><button id="saveSettings" class="primary">保存</button><button id="testVoice">试听</button></div>
+      <p class="hint">Key 只保存在本机。朗读走 Windows 系统语音。</p></div></section>
+    <section id="page-about" class="page"><h1>关于</h1><div class="card">
+      <h2>Wuglow 无感翻译</h2><p>Windows 版 2.3.0（Tauri + Rust）· 与 Mac 版功能对齐：多语言、历史收藏、统计、朗读、划词弹窗、截图 OCR。</p></div></section>
+  </main>
+</div>
+<script src="main.js"></script>
+</body></html>
