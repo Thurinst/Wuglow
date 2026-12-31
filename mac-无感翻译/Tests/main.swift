@@ -2242,7 +2242,7 @@ do {
     check(pmem.settings.injectionEnabled
           && !pmem.settings.aiAssistEnabled,
           "p3n injection default on ai assist default off")
-    check(player.memoryQuery?.weeklyDigest() ?? "".contains("证据不足"),
+    check((player.memoryQuery?.weeklyDigest() ?? "").contains("证据不足"),
           "p3n digest cold start honest")
     for day in [2, 1, 0] {
         _ = try pstats.recordTranslationSuccessSync(
