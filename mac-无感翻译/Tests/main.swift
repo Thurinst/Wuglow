@@ -2002,7 +2002,7 @@ do {
 
     // settings 允许清单：机密不在清单、枚举非法跳过
     check(!BackupSettings.allowedNames.contains("apiKey")
-          && BackupSettings.allowlist.count == 37,
+          && BackupSettings.allowlist.count == 40,
           "backup settings allowlist fail-closed")
     let (validated, _) = try BackupSettings.validate([
         "engine": ["type": "string", "value": "bogus"],

@@ -398,7 +398,7 @@ enum EdgeTTSProtocol {
         let headers = String(
             bytes: frame[headerStart..<headerStart + headerLen],
             encoding: .ascii) ?? ""
-        guard headers.split(separator: "\n").contains(where: {
+        guard headers.components(separatedBy: "\n").contains(where: {
             $0.trimmingCharacters(in: .whitespacesAndNewlines)
                 .caseInsensitiveCompare("Path:audio") == .orderedSame
         }) else { return nil }
