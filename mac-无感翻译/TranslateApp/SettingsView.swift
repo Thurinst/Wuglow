@@ -75,8 +75,8 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private let recordHistoryCheck = DesignSystem.ProtoSwitch()
     private let clipboardWatchCheck = DesignSystem.ProtoSwitch()
     private let autoSpeakCheck = DesignSystem.ProtoSwitch()
-    // p3k 音色选择单一下拉：系统音色 / DeepSeek 海星 stella /
-    // 暗潮 tide / 贝壳 / 白浪（后两项官方 API 未开放，禁用不可选）
+    // p3o 音色选择单一下拉：Edge 美英中文 / DeepSeek 海星·暗潮 /
+    // 贝壳·白浪（未开放禁用）/ 系统 / API 自动识别音色
     private let voiceSelectionPopup = DesignSystem.ProtoPopUpButton()
     private let deepSeekKeyField = NSSecureTextField(string: "")
     private let showOriginalCheck = DesignSystem.ProtoSwitch()
@@ -129,6 +129,10 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
     private let cloudStatusLabel = DesignSystem.mutedTextLabel("")
     private var cloudBusy = false
     private let speechStatusLabel = DesignSystem.mutedTextLabel("")
+    // p3o API 音色自动识别状态行 + 防重复识别签名（地址+Key已配置）
+    private let voiceDiscoveryLabel = DesignSystem.mutedTextLabel("")
+    private var voiceDiscoveryBusy = false
+    private var voiceDiscoverySignature = "" 
     private var deepSeekHintLabel: NSTextField?
     /// 嵌入侧边栏壳时取内容视图（独立窗口仍可用）
     var embeddableContentView: NSView? { rootView }
@@ -326,6 +330,9 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         let voicePreviewBtn = DesignSystem.protoButton(
             "试听", small: true, target: self,
             action: #selector(previewSelectedVoice))
+        let voiceDiscoverBtn = DesignSystem.protoButton(
+            "识别 API 音色", small: true, target: self,
+            action: #selector(discoverAPIVoicesTapped))
         DesignSystem.flexibleWidth(deepSeekKeyField, preferred: 300)
         // 原型朗读行：标题+说明左、控件组固定右列顶对齐
         func controlGroup(_ views: [NSView]) -> NSStackView {
@@ -343,12 +350,13 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         }
         voiceSelectionRow = setRow(
             "音色选择",
-            "系统音色离线免费；DeepSeek 海星 stella（女声）/ 暗潮 tide"
-            + "（男声）联网收费，中英文全部走所选音色，失败或无 Key "
-            + "自动回退系统语音并明示。贝壳、白浪为 DeepSeek App 内"
-            + "音色，官方 API 未开放，不可选。未添加 DeepSeek Key 时 "
-            + "DeepSeek 项禁用，先在翻译服务里添加 Key。",
-            controlGroup([voiceSelectionPopup, voicePreviewBtn]))
+            "Edge 美式/英式/中文真音色（非官方端点，联网免费，失败"
+            + "回退系统语音并明示）；DeepSeek 海星 stella / 暗潮 tide"
+            + "联网收费；系统音色离线免费。新增 API 后自动识别其音色"
+            + "并加入列表（也可点「识别 API 音色」）。贝壳、白浪官方 "
+            + "API 未开放，不可选。",
+            controlGroup([voiceSelectionPopup, voicePreviewBtn,
+                          voiceDiscoverBtn]))
         deepSeekHintLabel = hint(
             "DeepSeek 语音为官方 TTS（海星 stella 女声 / 暗潮 tide 男声，中英文共用），"
             + "联网按字符收费，朗读文本会发送给 DeepSeek。Key 可留空：AI 接口本身"
@@ -515,6 +523,7 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
             ]),
             settingsCard("朗读", [
                 voiceSelectionRow!,
+                voiceDiscoveryLabel,
                 setRow("翻译完成后自动朗读译文",
                        "自动朗读单独统计，不冒充手动点击", autoSpeakCheck),
                 setRow("DeepSeek 音频缓存",
@@ -1220,22 +1229,37 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         apiKeyField.isEnabled = aiCheck.state == .on
         modelField.isEnabled = aiCheck.state == .on
         deepLKeyField.isEnabled = deepLCheck.state == .on
-        // p3k 音色选择：无 DeepSeek Key 时海星/暗潮禁用标注，
-        // 贝壳/白浪官方 API 未开放恒禁用；已选 DeepSeek 但 Key 被
-        // 移除时保留选中显示（禁用项），朗读回退系统并明示，
-        // 不静默改掉用户偏好。
+        // p3o 音色选择：无 Key 时 DeepSeek/API 项禁用标注，贝壳/
+        // 白浪官方 API 未开放恒禁用；已选在线音色但 Key 被移除时
+        // 保留选中显示，朗读回退系统并明示，不静默改偏好。
         refreshVoiceSelectionPopup()
         deepSeekHintLabel?.isHidden = false
         deepSeekKeyField.isEnabled = true
     }
 
+    /// 当前下拉目录：内置 + API 自动识别音色；已选 API 音色不在
+    /// 发现缓存时补一项保留选中显示。
+    private var voiceCatalogEntries: [VoiceCatalogEntry] {
+        let s = TranslateSettings.shared
+        var entries = VoiceCatalog.entries(apiVoices: s.discoveredAPIVoices)
+        let selected = s.selectedVoiceEntry
+        if !entries.contains(where: { $0.id == selected.id }) {
+            entries.append(selected)
+        }
+        return entries
+    }
+
     /// 重填音色选择下拉（标题+禁用态随 Key 有无变），选中项按已存
     /// 偏好回填；只看非机密已配置标记，不为显示状态读钥匙串。
     private func refreshVoiceSelectionPopup() {
-        let hasKey = TranslateSettings.shared.hasDeepSeekVoiceKey
-        let items = VoiceSelection.allCases.map {
-            (title: $0.title(hasDeepSeekKey: hasKey),
-             enabled: $0.isSelectable(hasDeepSeekKey: hasKey))
+        let s = TranslateSettings.shared
+        let entries = voiceCatalogEntries
+        let items = entries.map {
+            (title: $0.title(hasDeepSeekKey: s.hasDeepSeekVoiceKey,
+                             hasAPIKey: s.hasAPIKeyConfigured),
+             enabled: $0.isSelectable(
+                hasDeepSeekKey: s.hasDeepSeekVoiceKey,
+                hasAPIKey: s.hasAPIKeyConfigured))
         }
         if voiceSelectionPopup.itemTitles != items.map(\.title) {
             voiceSelectionPopup.setItems(items)
@@ -1244,9 +1268,50 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
                 voiceSelectionPopup.setItemEnabled(item.enabled, at: i)
             }
         }
-        let selected = TranslateSettings.shared.voiceSelection
         voiceSelectionPopup.selectItem(
-            at: VoiceSelection.allCases.firstIndex(of: selected) ?? 0)
+            at: entries.firstIndex(where: { $0.id == s.voiceSelectionID })
+                ?? 0)
+        if voiceDiscoveryLabel.stringValue.isEmpty,
+           s.hasDiscoveredVoicesForCurrentAPI {
+            voiceDiscoveryLabel.stringValue =
+                "已识别 \(s.discoveredAPIVoices.count) 个 API 音色，"
+                + "已加入音色列表"
+        }
+    }
+
+    /// 新增/更换 API 后自动识别音色：地址或 Key 变化且已配置
+    /// Key 时触发一次（同签名不重复）；结果明示在状态行，
+    /// 识别到的音色自动加入下拉。打开设置页不触发（不读钥匙串），
+    /// 只在用户保存 API 字段或点「识别 API 音色」时跑。
+    private func maybeDiscoverAPIVoices(force: Bool = false) {
+        let s = TranslateSettings.shared
+        guard s.hasAPIKeyConfigured else {
+            if force {
+                voiceDiscoveryLabel.stringValue =
+                    "未配置 API Key，无法识别 API 音色"
+            }
+            return
+        }
+        let signature = s.apiBaseURL
+        if !force {
+            guard signature != voiceDiscoverySignature,
+                  !s.hasDiscoveredVoicesForCurrentAPI else { return }
+        }
+        guard !voiceDiscoveryBusy else { return }
+        voiceDiscoveryBusy = true
+        voiceDiscoverySignature = signature
+        voiceDiscoveryLabel.stringValue = "正在识别 API 音色…"
+        SpeechService.shared.discoverAPIVoices { [weak self] _, message in
+            guard let self else { return }
+            self.voiceDiscoveryBusy = false
+            self.voiceDiscoveryLabel.stringValue = message ?? ""
+            self.refreshVoiceSelectionPopup()
+        }
+    }
+
+    @objc private func discoverAPIVoicesTapped() {
+        saveAll()
+        maybeDiscoverAPIVoices(force: true)
     }
 
     @objc private func engineChanged() { updateFieldVisibility(); saveAll() }
@@ -1260,13 +1325,13 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
 
     @objc private func checkForUpdates() { AppUpdater.shared.checkForUpdates() }
 
-    /// 试听按当前音色选择播放：系统音色走系统默认音色，
-    /// DeepSeek 音色走官方 TTS（失败回退系统试听并明示）。
+    /// 试听按当前音色选择播放：Edge/DeepSeek/API 在线合成
+    /// （失败回退系统试听并明示），系统音色走系统默认音色。
     @objc private func previewSelectedVoice() {
         saveAll()
-        let selection = TranslateSettings.shared.voiceSelection
-        if let voiceID = selection.deepSeekVoiceID {
-            SpeechService.shared.previewDeepSeekVoice(voiceID)
+        let entry = TranslateSettings.shared.selectedVoiceEntry
+        if entry.isOnline {
+            SpeechService.shared.previewVoice(entry)
         } else {
             SpeechService.shared.previewSystemVoice()
         }
@@ -1274,6 +1339,10 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
 
     @objc private func saveAll() {
         let s = TranslateSettings.shared
+        // p3o：仅本次保存改了 API 地址或 Key 才自动识别音色，
+        // 无关控件的 saveAll 不读钥匙串、不发识别请求
+        let oldAPIBase = s.apiBaseURL
+        let apiKeyEdited = dirtySecrets.contains("apiKey")
         s.engine = TranslateEngine.allCases[enginePopup.indexOfSelectedItem]
         s.apiBaseURL = apiBaseField.stringValue.trimmingCharacters(in: .whitespaces)
         let apiKeyResult = saveSecretIfEdited(
@@ -1314,13 +1383,14 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         s.clipboardWatch = clipboardWatchCheck.state == .on
         s.autoSpeak = autoSpeakCheck.state == .on
         let voiceIdx = voiceSelectionPopup.indexOfSelectedItem
-        if VoiceSelection.allCases.indices.contains(voiceIdx) {
-            let selection = VoiceSelection.allCases[voiceIdx]
+        let voiceEntries = voiceCatalogEntries
+        if voiceEntries.indices.contains(voiceIdx) {
+            let entry = voiceEntries[voiceIdx]
             // 未开放音色（贝壳/白浪）禁用不可选，写入层再挡一次；
-            // 无 Key 时已选 DeepSeek 项保留偏好不被其他控件的
-            // saveAll 静默改掉（朗读回退系统并明示）。
-            if selection == .system || selection.deepSeekVoiceID != nil {
-                s.voiceSelection = selection
+            // 无 Key 时已选在线项保留偏好不被其他控件的 saveAll
+            // 静默改掉（朗读回退系统并明示）。
+            if !entry.unavailable {
+                s.voiceSelectionID = entry.id
             }
         }
         s.showOriginal = showOriginalCheck.state == .on
@@ -1331,6 +1401,11 @@ final class SettingsWindowController: NSWindowController, NSTextFieldDelegate {
         UserDefaults.standard.set(clipboardCheck.state == .on, forKey: "clipboardFallback")
         updateFieldVisibility()
         applyLaunchAtLogin()
+        // 新增/更换 API（地址或 Key 刚保存）自动识别音色加入列表
+        if apiKeyEdited || s.apiBaseURL != oldAPIBase {
+            voiceDiscoverySignature = ""
+            maybeDiscoverAPIVoices()
+        }
     }
 
     // MARK: 钥匙串惰性读取（下一批）

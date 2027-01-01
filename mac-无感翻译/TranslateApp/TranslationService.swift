@@ -207,20 +207,72 @@ final class TranslateSettings: @unchecked Sendable {
         get { d.string(forKey: "deepSeekVoice") == "tide" ? "tide" : "stella" }
         set { d.set(newValue == "tide" ? "tide" : "stella", forKey: "deepSeekVoice") }
     }
-    /// p3k 音色选择（单一下拉）：由 speechEngine + deepSeekVoice
-    /// 两旧键映射，写回同两键，升级不丢已选音色。
-    /// 未开放音色（贝壳/白浪）不可选，写入直接忽略。
-    var voiceSelection: VoiceSelection {
+    /// p3o 音色选择（单一下拉目录 id）：Edge 美英中文 / DeepSeek /
+    /// 系统 / API 自动识别。无新键时：有旧 speechEngine 偏好按旧
+    /// 映射迁移（不丢已选），全新安装默认 Edge 美式 Aria。
+    /// 写回同步旧键（deepseek/system）保备份与旧版兼容。
+    var voiceSelectionID: String {
         get {
-            VoiceSelection.fromStored(engine: speechEngine,
-                                      deepSeekVoice: deepSeekVoice)
+            if let id = d.string(forKey: "voiceSelectionID"), !id.isEmpty {
+                return id
+            }
+            if d.object(forKey: "speechEngine") != nil {
+                return VoiceCatalog.legacyEntryID(
+                    engine: speechEngine, deepSeekVoice: deepSeekVoice)
+            }
+            return VoiceCatalog.defaultEntryID
         }
         set {
-            guard newValue == .system || newValue.deepSeekVoiceID != nil
-            else { return }
-            speechEngine = newValue.storedEngine
-            if let id = newValue.deepSeekVoiceID { deepSeekVoice = id }
+            let entry = VoiceCatalog.entry(
+                id: newValue, apiVoices: discoveredAPIVoices)
+            guard !entry.unavailable else { return }
+            d.set(entry.id, forKey: "voiceSelectionID")
+            switch entry.engine {
+            case "deepseek":
+                speechEngine = "deepseek"
+                deepSeekVoice = entry.voiceID
+            case "system":
+                speechEngine = "system"
+            default:
+                // edge/api：旧键写引擎名作存在标记，旧版读到按系统
+                // 语音处理（不误走 DeepSeek）；新键为权威。
+                d.set(entry.engine, forKey: "speechEngine")
+            }
         }
+    }
+    /// 当前选中音色目录项（已选 API 音色不在发现缓存也保留）。
+    var selectedVoiceEntry: VoiceCatalogEntry {
+        VoiceCatalog.entry(id: voiceSelectionID,
+                           apiVoices: discoveredAPIVoices)
+    }
+    /// API 自动识别到的音色（按接口地址缓存；地址变了不沿用旧
+    /// 服务商音色）。只存 id/name，不存 Key。
+    var discoveredAPIVoices: [APIVoice] {
+        get {
+            guard d.string(forKey: "discoveredVoicesBaseURL") == apiBaseURL,
+                  let raw = d.string(forKey: "discoveredAPIVoicesJSON"),
+                  let data = raw.data(using: .utf8),
+                  let arr = try? JSONSerialization.jsonObject(with: data)
+                      as? [[String: String]]
+            else { return [] }
+            return arr.compactMap {
+                guard let id = $0["id"], !id.isEmpty else { return nil }
+                return APIVoice(id: id, name: $0["name"] ?? id)
+            }
+        }
+        set {
+            let arr = newValue.map { ["id": $0.id, "name": $0.name] }
+            if let data = try? JSONSerialization.data(withJSONObject: arr) {
+                d.set(String(data: data, encoding: .utf8),
+                      forKey: "discoveredAPIVoicesJSON")
+            }
+            d.set(apiBaseURL, forKey: "discoveredVoicesBaseURL")
+        }
+    }
+    /// 当前接口地址是否已做过音色识别（成功有缓存才算）。
+    var hasDiscoveredVoicesForCurrentAPI: Bool {
+        d.string(forKey: "discoveredVoicesBaseURL") == apiBaseURL
+            && !discoveredAPIVoices.isEmpty
     }
     /// 是否已配置 DeepSeek TTS Key（只看非机密标记，不读钥匙串，
     /// 设置页禁用判定用；与 resolvedDeepSeekTTSKey 口径一致）。

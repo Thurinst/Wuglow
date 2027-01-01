@@ -1334,45 +1334,125 @@ do {
     check(DeleteConfirmation.message(for: "清空全部记忆").contains("全部记忆"),
           "ui memory clear confirmation is specific")
 
-    // p3k 音色选择单一下拉：顺序/标题/禁用项
-    check(VoiceSelection.allCases == [.system, .deepSeekStella,
-          .deepSeekTide, .deepSeekShell, .deepSeekWave],
-          "p3k voice selection order")
-    check(VoiceSelection.system.title(hasDeepSeekKey: false) == "系统音色"
-          && VoiceSelection.deepSeekStella.title(hasDeepSeekKey: true)
+    // p3o 音色目录单一下拉：Edge 美英中文/DeepSeek/系统/API
+    check(VoiceCatalog.builtIn.map(\.id) == [
+          "edge:en-US-AriaNeural", "edge:en-US-GuyNeural",
+          "edge:en-GB-HollieNeural", "edge:en-GB-OliverNeural",
+          "edge:zh-CN-XiaoxiaoNeural", "edge:zh-CN-YunxiNeural",
+          "deepseek:stella", "deepseek:tide",
+          "deepseek:shell-unavailable", "deepseek:wave-unavailable",
+          "system"],
+          "p3o voice catalog order edge us gb zh deepseek system")
+    check(VoiceCatalog.builtIn[0].baseTitle.contains("美式")
+          && VoiceCatalog.builtIn[2].baseTitle.contains("英式")
+          && VoiceCatalog.builtIn[4].baseTitle.contains("中文")
+          && VoiceCatalog.defaultEntryID == "edge:en-US-AriaNeural",
+          "p3o edge us uk zh titles default us aria")
+    let stella = VoiceCatalog.entry(id: "deepseek:stella", apiVoices: [])
+    check(stella.title(hasDeepSeekKey: true, hasAPIKey: false)
             == "DeepSeek · 海星 stella（女声）"
-          && VoiceSelection.deepSeekTide.title(hasDeepSeekKey: true)
-            == "DeepSeek · 暗潮 tide（男声）"
-          && VoiceSelection.deepSeekShell.title(hasDeepSeekKey: true)
-            == "DeepSeek · 贝壳（官方 API 未开放）"
-          && VoiceSelection.deepSeekWave.title(hasDeepSeekKey: true)
-            == "DeepSeek · 白浪（官方 API 未开放）",
-          "p3k voice selection titles")
-    check(VoiceSelection.deepSeekStella.title(hasDeepSeekKey: false)
+          && stella.title(hasDeepSeekKey: false, hasAPIKey: false)
             .contains("需先添加 DeepSeek Key")
-          && VoiceSelection.deepSeekTide.title(hasDeepSeekKey: false)
-            .contains("需先添加 DeepSeek Key"),
-          "p3k no key titles say add key first")
-    check(VoiceSelection.system.isSelectable(hasDeepSeekKey: false)
-          && !VoiceSelection.deepSeekStella.isSelectable(hasDeepSeekKey: false)
-          && !VoiceSelection.deepSeekTide.isSelectable(hasDeepSeekKey: false)
-          && VoiceSelection.deepSeekStella.isSelectable(hasDeepSeekKey: true)
-          && VoiceSelection.deepSeekTide.isSelectable(hasDeepSeekKey: true),
-          "p3k deepseek voices disabled without key")
-    check(!VoiceSelection.deepSeekShell.isSelectable(hasDeepSeekKey: true)
-          && !VoiceSelection.deepSeekWave.isSelectable(hasDeepSeekKey: true)
-          && VoiceSelection.deepSeekShell.deepSeekVoiceID == nil
-          && VoiceSelection.deepSeekWave.deepSeekVoiceID == nil,
-          "p3k shell wave never selectable no invented voice id")
-    check(VoiceSelection.fromStored(engine: "system", deepSeekVoice: "tide")
-            == .system
-          && VoiceSelection.fromStored(engine: "deepseek", deepSeekVoice: "stella")
-            == .deepSeekStella
-          && VoiceSelection.fromStored(engine: "deepseek", deepSeekVoice: "tide")
-            == .deepSeekTide
-          && VoiceSelection.deepSeekTide.storedEngine == "deepseek"
-          && VoiceSelection.system.storedEngine == "system",
-          "p3k voice selection maps stored prefs")
+          && !stella.isSelectable(hasDeepSeekKey: false, hasAPIKey: true)
+          && stella.isSelectable(hasDeepSeekKey: true, hasAPIKey: false),
+          "p3o deepseek voice key gating")
+    check(VoiceCatalog.builtIn[0].isSelectable(
+            hasDeepSeekKey: false, hasAPIKey: false)
+          && VoiceCatalog.builtIn[10].isSelectable(
+            hasDeepSeekKey: false, hasAPIKey: false)
+          && !VoiceCatalog.builtIn[8].isSelectable(
+            hasDeepSeekKey: true, hasAPIKey: true)
+          && VoiceCatalog.builtIn[8].voiceID.isEmpty,
+          "p3o edge system selectable shell wave never no invented id")
+    check(VoiceCatalog.legacyEntryID(engine: "system",
+            deepSeekVoice: "tide") == "system"
+          && VoiceCatalog.legacyEntryID(engine: "deepseek",
+            deepSeekVoice: "tide") == "deepseek:tide"
+          && VoiceCatalog.legacyEntryID(engine: "deepseek",
+            deepSeekVoice: "stella") == "deepseek:stella",
+          "p3o legacy prefs migrate to catalog id")
+    // API 自动识别音色加入目录尾部、去重；已选不在缓存保留
+    let apiEntries = VoiceCatalog.entries(apiVoices: [
+        APIVoice(id: "alloy", name: "alloy"),
+        APIVoice(id: "alloy", name: "dup"),
+        APIVoice(id: "nova", name: "Nova")])
+    check(apiEntries.count == VoiceCatalog.builtIn.count + 2
+          && apiEntries.last?.id == "api:nova"
+          && apiEntries.last?.baseTitle == "API · Nova"
+          && !apiEntries.last!.isSelectable(
+            hasDeepSeekKey: true, hasAPIKey: false)
+          && apiEntries.last!.isSelectable(
+            hasDeepSeekKey: false, hasAPIKey: true),
+          "p3o api voices appended deduped key gated")
+    check(VoiceCatalog.entry(id: "api:gone", apiVoices: []).voiceID
+            == "gone"
+          && VoiceCatalog.entry(id: "bogus", apiVoices: []).id
+            == VoiceCatalog.defaultEntryID,
+          "p3o selected api voice retained unknown defaults edge")
+    // Edge 跨语言同性别解析
+    check(EdgeVoiceRouting.resolvedVoiceID(
+            selectedVoiceID: "en-GB-HollieNeural", lang: "zh")
+            == "zh-CN-XiaoxiaoNeural"
+          && EdgeVoiceRouting.resolvedVoiceID(
+            selectedVoiceID: "en-US-GuyNeural", lang: "zh")
+            == "zh-CN-YunxiNeural"
+          && EdgeVoiceRouting.resolvedVoiceID(
+            selectedVoiceID: "zh-CN-YunxiNeural", lang: "en")
+            == "en-US-GuyNeural"
+          && EdgeVoiceRouting.resolvedVoiceID(
+            selectedVoiceID: "en-GB-OliverNeural", lang: "en")
+            == "en-GB-OliverNeural",
+          "p3o edge cross language same gender voice")
+    // API 音色发现纯逻辑：声明目录/候选地址/响应解析
+    check(!APIVoiceDiscovery.declaredVoices(
+            baseURL: "https://api.openai.com/v1").isEmpty
+          && APIVoiceDiscovery.declaredVoices(
+            baseURL: "https://api.deepseek.com/v1").isEmpty
+          && APIVoiceDiscovery.candidateURLs(
+            baseURL: "https://example.com/v1/")
+            == ["https://example.com/v1/audio/voices",
+                "https://example.com/v1/voices"],
+          "p3o api discovery declared and candidate urls")
+    check(APIVoiceDiscovery.parse(Data(
+            #"{"data":[{"id":"alloy"},{"id":"nova","name":"Nova"}]}"#
+                .utf8)).map(\.id) == ["alloy", "nova"]
+          && APIVoiceDiscovery.parse(Data(
+            #"{"voices":[{"voice_id":"v1","name":"V One"}]}"#.utf8))
+            .first?.name == "V One"
+          && APIVoiceDiscovery.parse(Data(#"{"data":["echo"]}"#.utf8))
+            .first?.id == "echo"
+          && APIVoiceDiscovery.parse(Data("not json".utf8)).isEmpty,
+          "p3o api discovery response parsing shapes")
+    // Edge 协议纯逻辑：GEC 输入 5 分钟窗/SSML 转义/音频帧
+    check(EdgeTTSProtocol.secMsGECInput(unixSeconds: 1_735_689_600)
+            == EdgeTTSProtocol.secMsGECInput(
+                unixSeconds: 1_735_689_600 + 60)
+          && EdgeTTSProtocol.secMsGECInput(unixSeconds: 1_735_689_600)
+            != EdgeTTSProtocol.secMsGECInput(
+                unixSeconds: 1_735_689_600 + 300),
+          "p3o edge sec ms gec five minute window")
+    check(EdgeTTSProtocol.buildSSML(text: "a<b & c",
+            voiceID: "en-GB-HollieNeural").contains("xml:lang='en-GB'")
+          && EdgeTTSProtocol.buildSSML(text: "a<b & c",
+            voiceID: "en-GB-HollieNeural").contains("a&lt;b &amp; c"),
+          "p3o edge ssml locale and escaping")
+    do {
+        let headers = Data("Path:audio\r\nContent-Type:audio/mpeg\r\n"
+            .utf8)
+        var frame = Data([UInt8(headers.count >> 8),
+                          UInt8(headers.count & 0xFF)])
+        frame.append(headers)
+        frame.append(Data("MP3DATA".utf8))
+        check(EdgeTTSProtocol.audioPayload(frame: frame)
+                == Data("MP3DATA".utf8),
+              "p3o edge audio frame payload")
+        let meta = Data("Path:audio.metadata\r\n".utf8)
+        var frame2 = Data([0, UInt8(meta.count)])
+        frame2.append(meta)
+        frame2.append(Data("{}".utf8))
+        check(EdgeTTSProtocol.audioPayload(frame: frame2) == nil,
+              "p3o edge metadata frame not audio")
+    }
 
     check(SidebarPage.allCases.count == 11, "p3k sidebar pages settings four peers")
     check(SettingsCategory.allCases == [.general, .translation, .data, .account]
@@ -1603,34 +1683,46 @@ check(TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "en", text: 
       != TTSCacheKey.make(engine: "deepseek", voiceID: "stella", lang: "zh", text: "brake"),
       "tts cache key differs by language")
 
-// p3k 路由：选 DeepSeek 全部走 DeepSeek（含单词/短语），
-// 选系统全部系统；无 Key/超长不走 DeepSeek
-check(SpeechRouting.useDeepSeek(selection: .deepSeekStella,
-      hasKey: true, textCount: 5),
-      "p3k english word follows deepseek selection")
-check(SpeechRouting.useDeepSeek(selection: .deepSeekTide,
-      hasKey: true, textCount: 11),
-      "p3k english phrase follows deepseek selection")
-check(!SpeechRouting.useDeepSeek(selection: .system,
-      hasKey: true, textCount: 5),
-      "p3k system selection stays system")
-check(!SpeechRouting.useDeepSeek(selection: .deepSeekStella,
-      hasKey: false, textCount: 5),
-      "p3k deepseek without key falls back")
-check(!SpeechRouting.useDeepSeek(selection: .deepSeekShell,
-      hasKey: true, textCount: 5),
-      "p3k unavailable voice never routes deepseek")
-check(!SpeechRouting.useDeepSeek(selection: .deepSeekStella,
-      hasKey: true, textCount: 2001),
-      "p3k too long falls back")
-check(SpeechRouting.actualEngineMessage(engine: "system", fallback: nil)
-        == "本次朗读：系统语音"
-      && SpeechRouting.actualEngineMessage(engine: "deepseek", fallback: nil)
-        == "本次朗读：DeepSeek 语音（在线）"
-      && SpeechRouting.actualEngineMessage(engine: "system", fallback: .requestFailed)
-        .contains("已改用系统语音"),
-      "p3k actual engine message no accent wording")
-
+// p3o 路由：所选音色引擎优先；Edge 无需 Key，DeepSeek/API 无
+// Key 或超长回退系统并明示
+do {
+    let edge = VoiceCatalog.builtIn[2]
+    let deep = VoiceCatalog.entry(id: "deepseek:stella", apiVoices: [])
+    let api = VoiceCatalog.entry(id: "api:alloy", apiVoices: [])
+    let system = VoiceCatalog.entry(id: "system", apiVoices: [])
+    check(SpeechRouting.plan(entry: edge, hasDeepSeekKey: false,
+            hasAPIKey: false, textCount: 5).engine == "edge",
+          "p3o edge routes without key")
+    check(SpeechRouting.plan(entry: deep, hasDeepSeekKey: true,
+            hasAPIKey: false, textCount: 5).engine == "deepseek"
+          && SpeechRouting.plan(entry: deep, hasDeepSeekKey: false,
+            hasAPIKey: false, textCount: 5).upfrontFallback == .noKey,
+          "p3o deepseek key gating fallback surfaced")
+    check(SpeechRouting.plan(entry: api, hasDeepSeekKey: false,
+            hasAPIKey: true, textCount: 5).engine == "api"
+          && SpeechRouting.plan(entry: api, hasDeepSeekKey: false,
+            hasAPIKey: false, textCount: 5).upfrontFallback == .apiNoKey,
+          "p3o api voice key gating fallback surfaced")
+    check(SpeechRouting.plan(entry: system, hasDeepSeekKey: true,
+            hasAPIKey: true, textCount: 5).engine == "system"
+          && SpeechRouting.plan(entry: edge, hasDeepSeekKey: false,
+            hasAPIKey: false, textCount: 2001).upfrontFallback
+            == .textTooLong,
+          "p3o system stays system too long falls back")
+    check(SpeechRouting.actualEngineMessage(engine: "system",
+            fallback: nil) == "本次朗读：系统语音"
+          && SpeechRouting.actualEngineMessage(engine: "edge",
+            voiceName: "Edge · 英式 Hollie（女声）", fallback: nil)
+            .contains("英式 Hollie")
+          && SpeechRouting.actualEngineMessage(engine: "system",
+            fallback: .edgeRequestFailed).contains("已改用系统语音"),
+          "p3o actual engine message names voice and fallback")
+    check(SpeechFallbackReason.edgeRequestFailed.userMessage
+            .contains("非官方端点")
+          && SpeechFallbackReason.apiRequestFailed.userMessage
+            .contains("已改用系统语音"),
+          "p3o edge api fallback messages explicit")
+}
 // p3k TTS 回退可见：选 DeepSeek 却走系统须明示；系统引擎不提示
 check(SpeechFallback.reason(engineIsDeepSeek: true,
                             hasKey: false, textCount: 10) == .noKey,

@@ -116,65 +116,295 @@ enum DeleteConfirmation {
     }
 }
 
-// MARK: 朗读音色选择（p3k：单一下拉合并引擎与音色）
+// MARK: 朗读音色目录（p3o：Edge 美英中文 + DeepSeek + 系统 + API 自动识别）
 
-/// 音色选择单一下拉（p3k）：系统音色 / DeepSeek 海星 / 暗潮 /
-/// 贝壳 / 白浪。DeepSeek 官方 TTS API 只有 stella（海星，女声）
-/// 与 tide（暗潮，男声）两个 voice_id；贝壳、白浪是 DeepSeek App
-/// 内音色，官方 API 未开放、无 voice_id，列出但禁用不可选，
-/// 不得编造 id 猜测调用。无 DeepSeek Key 时海星/暗潮同样禁用。
-enum VoiceSelection: String, CaseIterable {
-    case system
-    case deepSeekStella = "stella"
-    case deepSeekTide = "tide"
-    case deepSeekShell = "shell-unavailable"
-    case deepSeekWave = "wave-unavailable"
+/// API 自动识别到的一个音色（OpenAI 兼容 /audio/voices、/voices
+/// 发现，或 OpenAI 官方声明目录）。id 为合成请求 voice 参数原值。
+struct APIVoice: Equatable {
+    let id: String
+    let name: String
+}
 
-    /// 下拉显示名；无 Key 时 DeepSeek 可用音色标注需先添加 Key。
-    func title(hasDeepSeekKey: Bool) -> String {
-        switch self {
-        case .system: return "系统音色"
-        case .deepSeekStella:
-            return "DeepSeek · 海星 stella（女声）"
-                + (hasDeepSeekKey ? "" : "（需先添加 DeepSeek Key）")
-        case .deepSeekTide:
-            return "DeepSeek · 暗潮 tide（男声）"
-                + (hasDeepSeekKey ? "" : "（需先添加 DeepSeek Key）")
-        case .deepSeekShell: return "DeepSeek · 贝壳（官方 API 未开放）"
-        case .deepSeekWave: return "DeepSeek · 白浪（官方 API 未开放）"
+/// 音色目录一项（单一下拉）：Edge en-US/en-GB/zh-CN 真音色在前，
+/// 其次 DeepSeek stella/tide（贝壳/白浪官方 API 未开放、禁用不编造
+/// id），再系统音色，最后用户新增 API 自动识别到的音色。
+/// Edge 走非官方 read-aloud 端点：可能限流/变更，失败回退系统并
+/// 明示（SpeechFallbackReason.edgeRequestFailed），不静默切换。
+struct VoiceCatalogEntry: Equatable {
+    let id: String          // edge:<voiceID> / deepseek:<id> / system / api:<id>
+    let engine: String      // edge / deepseek / system / api
+    let voiceID: String     // 合成用 voice 参数；system 为空
+    let baseTitle: String
+    let locale: String?     // en-US / en-GB / zh-CN；通用音色 nil
+    let unavailable: Bool   // 贝壳/白浪：列出但永不可选
+
+    func title(hasDeepSeekKey: Bool, hasAPIKey: Bool) -> String {
+        if engine == "deepseek", !unavailable, !hasDeepSeekKey {
+            return baseTitle + "（需先添加 DeepSeek Key）"
+        }
+        if engine == "api", !hasAPIKey {
+            return baseTitle + "（需先添加 API Key）"
+        }
+        return baseTitle
+    }
+
+    func isSelectable(hasDeepSeekKey: Bool, hasAPIKey: Bool) -> Bool {
+        if unavailable { return false }
+        switch engine {
+        case "deepseek": return hasDeepSeekKey
+        case "api": return hasAPIKey
+        default: return true // edge / system 无需 Key
         }
     }
 
-    /// 是否可选：系统恒可选；海星/暗潮须有 Key；贝壳/白浪永不可选。
-    func isSelectable(hasDeepSeekKey: Bool) -> Bool {
-        switch self {
-        case .system: return true
-        case .deepSeekStella, .deepSeekTide: return hasDeepSeekKey
-        case .deepSeekShell, .deepSeekWave: return false
+    var isOnline: Bool { engine != "system" }
+}
+
+enum VoiceCatalog {
+    /// 内置目录顺序（p3o 定版）：Edge 美式、英式、中文，
+    /// DeepSeek 海星/暗潮/贝壳/白浪，系统音色。
+    /// Edge 英式用现行目录 Hollie/Oliver（2027-01-01 实查 voices
+    /// list：en-GB 仅此两项，旧 Sonia/Ryan 已不在目录）。
+    static let builtIn: [VoiceCatalogEntry] = [
+        .init(id: "edge:en-US-AriaNeural", engine: "edge",
+              voiceID: "en-US-AriaNeural",
+              baseTitle: "Edge · 美式 Aria（女声）",
+              locale: "en-US", unavailable: false),
+        .init(id: "edge:en-US-GuyNeural", engine: "edge",
+              voiceID: "en-US-GuyNeural",
+              baseTitle: "Edge · 美式 Guy（男声）",
+              locale: "en-US", unavailable: false),
+        .init(id: "edge:en-GB-HollieNeural", engine: "edge",
+              voiceID: "en-GB-HollieNeural",
+              baseTitle: "Edge · 英式 Hollie（女声）",
+              locale: "en-GB", unavailable: false),
+        .init(id: "edge:en-GB-OliverNeural", engine: "edge",
+              voiceID: "en-GB-OliverNeural",
+              baseTitle: "Edge · 英式 Oliver（男声）",
+              locale: "en-GB", unavailable: false),
+        .init(id: "edge:zh-CN-XiaoxiaoNeural", engine: "edge",
+              voiceID: "zh-CN-XiaoxiaoNeural",
+              baseTitle: "Edge · 中文晓晓（女声）",
+              locale: "zh-CN", unavailable: false),
+        .init(id: "edge:zh-CN-YunxiNeural", engine: "edge",
+              voiceID: "zh-CN-YunxiNeural",
+              baseTitle: "Edge · 中文云希（男声）",
+              locale: "zh-CN", unavailable: false),
+        .init(id: "deepseek:stella", engine: "deepseek", voiceID: "stella",
+              baseTitle: "DeepSeek · 海星 stella（女声）",
+              locale: nil, unavailable: false),
+        .init(id: "deepseek:tide", engine: "deepseek", voiceID: "tide",
+              baseTitle: "DeepSeek · 暗潮 tide（男声）",
+              locale: nil, unavailable: false),
+        .init(id: "deepseek:shell-unavailable", engine: "deepseek",
+              voiceID: "",
+              baseTitle: "DeepSeek · 贝壳（官方 API 未开放）",
+              locale: nil, unavailable: true),
+        .init(id: "deepseek:wave-unavailable", engine: "deepseek",
+              voiceID: "",
+              baseTitle: "DeepSeek · 白浪（官方 API 未开放）",
+              locale: nil, unavailable: true),
+        .init(id: "system", engine: "system", voiceID: "",
+              baseTitle: "系统音色", locale: nil, unavailable: false),
+    ]
+
+    /// 新装默认：Edge 美式 Aria（英文真美式音色，失败回退系统明示）。
+    static let defaultEntryID = "edge:en-US-AriaNeural"
+
+    /// 完整下拉目录：内置 + API 自动识别音色（去重、保序）。
+    static func entries(apiVoices: [APIVoice]) -> [VoiceCatalogEntry] {
+        var seen = Set(builtIn.map(\.id))
+        var out = builtIn
+        for v in apiVoices where !v.id.isEmpty {
+            let id = "api:" + v.id
+            guard seen.insert(id).inserted else { continue }
+            out.append(.init(
+                id: id, engine: "api", voiceID: v.id,
+                baseTitle: "API · " + (v.name.isEmpty ? v.id : v.name),
+                locale: nil, unavailable: false))
         }
+        return out
     }
 
-    var isDeepSeek: Bool { self != .system }
-    /// DeepSeek 官方 voice_id；系统与未开放音色为 nil（不编造）。
-    var deepSeekVoiceID: String? {
-        switch self {
-        case .deepSeekStella: return "stella"
-        case .deepSeekTide: return "tide"
-        case .system, .deepSeekShell, .deepSeekWave: return nil
+    /// 按 id 取项；已选 API 音色不在当前发现缓存时仍合成一项保留
+    /// 选中显示（不静默改偏好），未知 id 回退默认 Edge 美式。
+    static func entry(id: String, apiVoices: [APIVoice])
+        -> VoiceCatalogEntry {
+        if let hit = entries(apiVoices: apiVoices).first(where: { $0.id == id }) {
+            return hit
         }
+        if id.hasPrefix("api:"), id.count > 4 {
+            let voiceID = String(id.dropFirst(4))
+            return .init(id: id, engine: "api", voiceID: voiceID,
+                         baseTitle: "API · " + voiceID,
+                         locale: nil, unavailable: false)
+        }
+        return builtIn[0]
     }
 
-    /// 旧偏好（speechEngine + deepSeekVoice）映射到单一下拉选中项，
-    /// 升级不丢用户已选音色。
-    static func fromStored(engine: String, deepSeekVoice: String)
-        -> VoiceSelection {
-        guard engine == "deepseek" else { return .system }
-        return deepSeekVoice == "tide" ? .deepSeekTide : .deepSeekStella
+    /// 旧偏好（speechEngine + deepSeekVoice）迁移到目录 id，
+    /// 升级不丢已选音色。
+    static func legacyEntryID(engine: String, deepSeekVoice: String)
+        -> String {
+        guard engine == "deepseek" else { return "system" }
+        return deepSeekVoice == "tide" ? "deepseek:tide" : "deepseek:stella"
+    }
+}
+
+/// Edge 跨语言解析：选了英文 Edge 音色读中文时换同性别中文 Edge
+/// 音色（反之换美式），引擎不变、实际音色在状态行明示；
+/// DeepSeek/API/系统为通用音色不走这里。
+enum EdgeVoiceRouting {
+    static func resolvedVoiceID(selectedVoiceID: String, lang: String)
+        -> String {
+        let female = ["en-US-AriaNeural", "en-GB-HollieNeural",
+                      "zh-CN-XiaoxiaoNeural"]
+        let isZhVoice = selectedVoiceID.hasPrefix("zh-")
+        if lang.hasPrefix("zh"), !isZhVoice {
+            return female.contains(selectedVoiceID)
+                ? "zh-CN-XiaoxiaoNeural" : "zh-CN-YunxiNeural"
+        }
+        if !lang.hasPrefix("zh"), isZhVoice {
+            return female.contains(selectedVoiceID)
+                ? "en-US-AriaNeural" : "en-US-GuyNeural"
+        }
+        return selectedVoiceID
     }
 
-    /// 写回旧偏好键（speechEngine / deepSeekVoice）；未开放音色
-    /// 不得写入，调用方须先判 isSelectable。
-    var storedEngine: String { isDeepSeek ? "deepseek" : "system" }
+    /// 实际音色显示名（状态行明示用）。
+    static func displayName(voiceID: String) -> String {
+        VoiceCatalog.builtIn.first { $0.voiceID == voiceID }?.baseTitle
+            ?? ("Edge · " + voiceID)
+    }
+}
+
+/// 新增 API 音色自动识别（纯逻辑）：候选发现地址、官方声明目录、
+/// 响应解析。识别不到不编造音色，失败由调用方明示。
+enum APIVoiceDiscovery {
+    /// OpenAI 官方无音色列表接口，用官方 TTS 文档声明目录；
+    /// 其他 OpenAI 兼容服务走发现接口，不预设。
+    static func declaredVoices(baseURL: String) -> [APIVoice] {
+        guard baseURL.lowercased().contains("api.openai.com")
+        else { return [] }
+        return ["alloy", "ash", "ballad", "coral", "echo", "fable",
+                "nova", "onyx", "sage", "shimmer", "verse"]
+            .map { APIVoice(id: $0, name: $0) }
+    }
+
+    /// 发现候选地址（依次尝试）：{base}/audio/voices、{base}/voices。
+    static func candidateURLs(baseURL: String) -> [String] {
+        var base = baseURL.trimmingCharacters(in: .whitespaces)
+        while base.hasSuffix("/") { base.removeLast() }
+        guard base.hasPrefix("http") else { return [] }
+        return [base + "/audio/voices", base + "/voices"]
+    }
+
+    /// 解析发现响应：{"data":[{id,name}]} / {"voices":[{voice_id|
+    /// id,name}]} / [{id|ShortName,name|FriendlyName}] / {"data":["id"]}。
+    static func parse(_ data: Data) -> [APIVoice] {
+        guard let obj = try? JSONSerialization.jsonObject(with: data)
+        else { return [] }
+        var items: [Any] = []
+        if let dict = obj as? [String: Any] {
+            for key in ["data", "voices", "items"] {
+                if let arr = dict[key] as? [Any] { items = arr; break }
+            }
+        } else if let arr = obj as? [Any] {
+            items = arr
+        }
+        var seen = Set<String>()
+        var out: [APIVoice] = []
+        for item in items {
+            let id: String
+            let name: String
+            if let s = item as? String {
+                id = s; name = s
+            } else if let d = item as? [String: Any] {
+                id = (d["id"] as? String) ?? (d["voice_id"] as? String)
+                    ?? (d["ShortName"] as? String) ?? ""
+                name = (d["name"] as? String)
+                    ?? (d["FriendlyName"] as? String) ?? id
+            } else { continue }
+            let trimmed = id.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty, seen.insert(trimmed).inserted
+            else { continue }
+            out.append(APIVoice(id: trimmed, name: name))
+            if out.count >= 100 { break }
+        }
+        return out
+    }
+}
+
+/// Edge TTS 非官方 read-aloud 协议纯逻辑（可单测）：Sec-MS-GEC
+/// 输入、SSML、配置/SSML 帧文本、音频帧解析。哈希与 WebSocket
+/// 连接在 SpeechService。端点非官方，可能限流或变更。
+enum EdgeTTSProtocol {
+    static let trustedClientToken = "6A5AA1D4EAFF4E9FB37E23D68491D6F4"
+    static let chromiumVersion = "130.0.2849.68"
+    static let wsBase = "wss://speech.platform.bing.com/consumer"
+        + "/speech/synthesize/readaloud/edge/v1"
+
+    /// Sec-MS-GEC 待哈希串：Windows file-time ticks（5 分钟向下
+    /// 取整）+ trusted token；SHA256 后大写 hex 即请求参数。
+    static func secMsGECInput(unixSeconds: Int64) -> String {
+        let winSecs = unixSeconds + 11_644_473_600
+        let rounded = winSecs - (winSecs % 300)
+        return "\(rounded * 10_000_000)\(trustedClientToken)"
+    }
+
+    static func escapeXML(_ s: String) -> String {
+        s.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "'", with: "&apos;")
+    }
+
+    static func buildSSML(text: String, voiceID: String) -> String {
+        let locale = voiceID.split(separator: "-").prefix(2)
+            .joined(separator: "-")
+        return "<speak version='1.0' "
+            + "xmlns='http://www.w3.org/2001/10/synthesis' "
+            + "xml:lang='\(locale)'><voice name='\(voiceID)'>"
+            + "<prosody rate='+0%'>\(escapeXML(text))</prosody>"
+            + "</voice></speak>"
+    }
+
+    static func configMessage(timestamp: String) -> String {
+        "X-Timestamp:\(timestamp)\r\n"
+            + "Content-Type:application/json; charset=utf-8\r\n"
+            + "Path:speech.config\r\n\r\n"
+            + "{\"context\":{\"synthesis\":{\"audio\":{"
+            + "\"metadataoptions\":{\"sentenceBoundaryEnabled\":\"false\","
+            + "\"wordBoundaryEnabled\":\"false\"},"
+            + "\"outputFormat\":\"audio-24khz-48kbitrate-mono-mp3\"}}}}"
+    }
+
+    static func ssmlMessage(requestID: String, timestamp: String,
+                            ssml: String) -> String {
+        "X-RequestId:\(requestID)\r\n"
+            + "Content-Type:application/ssml+xml\r\n"
+            + "X-Timestamp:\(timestamp)\r\nPath:ssml\r\n\r\n" + ssml
+    }
+
+    /// 二进制帧：2 字节大端头长 + ASCII 头 + 音频；仅 Path:audio
+    /// 帧返回音频字节，其余 nil。
+    static func audioPayload(frame: Data) -> Data? {
+        guard frame.count >= 2 else { return nil }
+        let headerLen = Int(frame[frame.startIndex]) << 8
+            | Int(frame[frame.startIndex + 1])
+        guard frame.count >= 2 + headerLen else { return nil }
+        let headerStart = frame.startIndex + 2
+        let headers = String(
+            bytes: frame[headerStart..<headerStart + headerLen],
+            encoding: .ascii) ?? ""
+        guard headers.split(separator: "\n").contains(where: {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                .caseInsensitiveCompare("Path:audio") == .orderedSame
+        }) else { return nil }
+        return frame.subdata(
+            in: (headerStart + headerLen)..<frame.endIndex)
+    }
 }
 
 // MARK: 朗读单飞闸门（p2n：防 bre/ba/brake 式重复重启）
@@ -240,20 +470,55 @@ enum ReviewEligibility {
     }
 }
 enum SpeechRouting {
-    /// p3k 路由：选系统音色全部系统语音；选 DeepSeek 音色全部走
-    /// DeepSeek（含英文单词/短语，不再强制系统）；无 Key/超长回退
-    /// 系统并明示（SpeechFallback）。
-    static func useDeepSeek(selection: VoiceSelection, hasKey: Bool,
-                            textCount: Int) -> Bool {
-        selection.deepSeekVoiceID != nil && hasKey && textCount <= 2000
+    /// 在线合成文本上限（Edge/DeepSeek/API 统一）：超限回退系统明示。
+    static let onlineTextLimit = 2000
+
+    /// 路由计划：所选音色引擎优先；无 Key/超长/未开放音色回退
+    /// 系统并给出明示原因。Edge 无需 Key。
+    static func plan(entry: VoiceCatalogEntry, hasDeepSeekKey: Bool,
+                     hasAPIKey: Bool, textCount: Int)
+        -> (engine: String, upfrontFallback: SpeechFallbackReason?) {
+        guard entry.isOnline, !entry.unavailable else {
+            return ("system", nil)
+        }
+        if textCount > onlineTextLimit {
+            return ("system", .textTooLong)
+        }
+        switch entry.engine {
+        case "edge":
+            return ("edge", nil)
+        case "deepseek":
+            return hasDeepSeekKey ? ("deepseek", nil)
+                                  : ("system", .noKey)
+        case "api":
+            return hasAPIKey ? ("api", nil) : ("system", .apiNoKey)
+        default:
+            return ("system", nil)
+        }
     }
-    /// 实际引擎明示文案：设置与实际不得静默不一致（无口音字样）。
-    static func actualEngineMessage(engine: String,
-                                    fallback: SpeechFallbackReason?) -> String {
+
+    /// 实际引擎明示文案：设置与实际不得静默不一致。
+    static func actualEngineMessage(engine: String, voiceName: String?,
+                                    fallback: SpeechFallbackReason?)
+        -> String {
         if let fallback { return fallback.userMessage }
-        return engine == "deepseek"
-            ? "本次朗读：DeepSeek 语音（在线）"
-            : "本次朗读：系统语音"
+        switch engine {
+        case "edge":
+            return "本次朗读：\(voiceName ?? "Edge 语音")（在线）"
+        case "deepseek":
+            return "本次朗读：DeepSeek 语音（在线）"
+        case "api":
+            return "本次朗读：\(voiceName ?? "API 语音")（在线）"
+        default:
+            return "本次朗读：系统语音"
+        }
+    }
+
+    static func actualEngineMessage(engine: String,
+                                    fallback: SpeechFallbackReason?)
+        -> String {
+        actualEngineMessage(engine: engine, voiceName: nil,
+                            fallback: fallback)
     }
 }
 
@@ -345,19 +610,34 @@ enum SpeechFallbackReason: String {
     case noKey           // 选了 DeepSeek 但无可用 Key
     case textTooLong     // 超 2000 字不走 DeepSeek
     case previewFailed   // 设置页 DeepSeek 试听失败
+    case edgeRequestFailed // Edge 非官方端点失败/限流/变更
+    case edgePreviewFailed // 设置页 Edge 试听失败
+    case apiRequestFailed  // API 语音请求失败
+    case apiNoKey          // 选了 API 音色但无 API Key
+    case apiPreviewFailed  // 设置页 API 试听失败
 
     var userMessage: String {
         switch self {
         case .requestFailed:
             return "DeepSeek 朗读失败，已改用系统语音"
         case .playbackFailed:
-            return "DeepSeek 音频播放失败，已改用系统语音"
+            return "在线语音播放失败，已改用系统语音"
         case .noKey:
             return "未配置 DeepSeek Key，本次用系统语音朗读"
         case .textTooLong:
-            return "文本较长，本次用系统语音朗读（DeepSeek 上限 2000 字）"
+            return "文本较长，本次用系统语音朗读（在线语音上限 2000 字）"
         case .previewFailed:
             return "DeepSeek 试听失败，已改用系统语音试听"
+        case .edgeRequestFailed:
+            return "Edge 朗读失败（非官方端点可能限流或变更），已改用系统语音"
+        case .edgePreviewFailed:
+            return "Edge 试听失败（非官方端点可能限流或变更），已改用系统语音试听"
+        case .apiRequestFailed:
+            return "API 语音朗读失败，已改用系统语音"
+        case .apiNoKey:
+            return "未配置 API Key，本次用系统语音朗读"
+        case .apiPreviewFailed:
+            return "API 试听失败，已改用系统语音试听"
         }
     }
 
