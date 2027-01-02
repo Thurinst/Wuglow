@@ -1019,6 +1019,8 @@ dependencies = [
  "serde_json",
  "wuglow-memory",
  "wuglow-settings",
+ "wuglow-translate",
+ "wuglow-tts",
  "wuglow-types",
 ]
 

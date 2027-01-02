@@ -3,12 +3,11 @@ name = "wuglow-memory"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Wuglow memory store: L0 append-only events, L1 derived aggregation, glossary (SQLite)."
+description = "Wuglow memory store: L0 events, L1 aggregation, L2 memory points, L3 profile snapshots, glossary (SQLite)."
 
 [dependencies]
 serde.workspace = true
+serde_json.workspace = true
 rusqlite.workspace = true
 wuglow-types.workspace = true
 
-[dev-dependencies]
-serde_json.workspace = true

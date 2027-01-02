@@ -11,6 +11,12 @@
 //! - `context_text` is stored only when the caller supplies it (privacy
 //!   switch already applied upstream) and is never returned by the
 //!   read APIs used for MCP/sync.
+//! - L2 `memory_points` distillation + L3 `user_profile_snapshots` live in
+//!   [`points`], mirroring the Mac p3n semantics (key events only, weak
+//!   signals labelled, deterministic ids, snapshot expiry).
+
+pub mod points;
+pub use points::{memory_point_id, term_id_of, MemoryPoint, ProfileSnapshot};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -74,7 +80,7 @@ CREATE TABLE IF NOT EXISTS glossary (
 "#;
 
 pub struct MemoryStore {
-    conn: Mutex<Connection>,
+    pub(crate) conn: Mutex<Connection>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -164,6 +170,7 @@ impl MemoryStore {
 
     fn init(conn: Connection) -> Result<Self> {
         conn.execute_batch(SCHEMA).map_err(db_err)?;
+        points::ensure_l2l3_schema(&conn)?;
         conn.execute(
             "INSERT OR IGNORE INTO meta(key,value) VALUES('core_schema_version','1'),('memory_version','1')",
             [],
@@ -236,6 +243,7 @@ impl MemoryStore {
             });
         }
         Self::apply_l1(&tx, &lemma, &lang, draft.action, occurred, now)?;
+        Self::refresh_points_tx(&tx, &lemma, &lang, now)?;
         tx.commit().map_err(db_err)?;
         Ok(RecordOutcome {
             event_id: EventId(id),
@@ -272,6 +280,9 @@ impl MemoryStore {
                play_original_click=play_original_click+?5,
                play_translation_click=play_translation_click+?6,
                save_count=save_count+?7,
+               distinct_days=(SELECT COUNT(DISTINCT date(occurred_at,'unixepoch'))
+                              FROM behavior_events
+                              WHERE lemma=?2 AND COALESCE(source_lang,'')=?3),
                first_seen_at=MIN(first_seen_at,?8),
                last_seen_at=MAX(last_seen_at,?8),
                updated_at=?9",
@@ -303,6 +314,24 @@ impl MemoryStore {
                 params![now],
             )
             .map_err(db_err)?;
+        // L2 is derived from L0 too: refresh every term in the same tx.
+        let terms: Vec<(String, String)> = {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT DISTINCT lemma, COALESCE(source_lang,'') FROM behavior_events
+                     WHERE lemma<>''",
+                )
+                .map_err(db_err)?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .map_err(db_err)?
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(db_err)?;
+            rows
+        };
+        for (lemma, lang) in &terms {
+            Self::refresh_points_tx(&tx, lemma, lang, now)?;
+        }
         tx.commit().map_err(db_err)?;
         Ok(n as i64)
     }
@@ -468,6 +497,17 @@ impl MemoryStore {
         tx.execute(
             "DELETE FROM term_state WHERE lemma=?1 AND (?2 IS NULL OR lang=?2)",
             params![lemma, lang.map(|l| l.as_str())],
+        )
+        .map_err(db_err)?;
+        // L2 cascade (§7): points for the term go with its events.
+        tx.execute(
+            "DELETE FROM memory_points WHERE lemma=?1 AND (?2 IS NULL OR lang=?2)",
+            params![lemma, lang.map(|l| l.as_str())],
+        )
+        .map_err(db_err)?;
+        tx.execute(
+            "UPDATE meta SET value=CAST(CAST(value AS INTEGER)+1 AS TEXT) WHERE key='memory_version'",
+            [],
         )
         .map_err(db_err)?;
         tx.commit().map_err(db_err)?;

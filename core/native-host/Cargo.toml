@@ -3,7 +3,7 @@ name = "wuglow-native-host"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Wuglow native messaging host (com.wuglow.desktop): stdio length-prefixed JSON, hello/event.record/settings.get."
+description = "Wuglow native messaging host (com.wuglow.desktop): stdio length-prefixed JSON, hello/event.record/settings.get/translate.request/tts.speak."
 
 [[bin]]
 name = "wuglow-native-host"
@@ -15,3 +15,5 @@ serde_json.workspace = true
 wuglow-types.workspace = true
 wuglow-settings.workspace = true
 wuglow-memory.workspace = true
+wuglow-translate.workspace = true
+wuglow-tts.workspace = true

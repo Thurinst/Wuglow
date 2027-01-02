@@ -317,6 +317,14 @@ pub trait GlossarySource: Send + Sync {
     fn glossary(&self) -> Vec<GlossaryEntry>;
     fn memory_version(&self) -> i64;
 }
+impl GlossarySource for Arc<MemoryStore> {
+    fn glossary(&self) -> Vec<GlossaryEntry> {
+        GlossarySource::glossary(self.as_ref())
+    }
+    fn memory_version(&self) -> i64 {
+        GlossarySource::memory_version(self.as_ref())
+    }
+}
 impl GlossarySource for MemoryStore {
     fn glossary(&self) -> Vec<GlossaryEntry> {
         self.glossary_entries().unwrap_or_default()
