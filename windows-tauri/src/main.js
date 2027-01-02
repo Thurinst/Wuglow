@@ -7,7 +7,7 @@ const store = {
   get(k,d){ try{ return JSON.parse(localStorage.getItem('wuglow-'+k)) ?? d }catch{ return d } },
   set(k,v){ localStorage.setItem('wuglow-'+k, JSON.stringify(v)) }
 };
-let settings = Object.assign({target:'auto',engine:'google',apiKey:'',apiBase:'',model:'',voice:'',voiceId:'',discoveredVoices:[],autoTranslate:true}, store.get('settings',{}));
+let settings = Object.assign({target:'auto',engine:'google',apiKey:'',apiBase:'',model:'',ttsModel:'',voice:'',voiceId:'',discoveredVoices:[],autoTranslate:true}, store.get('settings',{}));
 let history = store.get('history',[]);
 let stats = Object.assign({translate:0,speakSrc:0,speakDst:0}, store.get('stats',{}));
 let current = null;
@@ -47,7 +47,7 @@ async function speak(text,lang,kind,hintEl){
   stats[kind]++; store.set('stats',stats); renderStats();
   const hint = msg => { if(hintEl) hintEl.textContent = msg; };
   try{
-    const r = await invoke('speech_synthesize',{text,language:BCP[lang]||lang||null,voiceId:settings.voiceId||null,rate:null,apiBase:settings.apiBase||null});
+    const r = await invoke('speech_synthesize',{text,language:BCP[lang]||lang||null,voiceId:settings.voiceId||null,rate:null,apiBase:settings.apiBase||null,model:settings.model||null,ttsModel:settings.ttsModel||null});
     if(r.audio_base64){
       if(audioEl) audioEl.pause();
       audioEl = new Audio('data:'+(r.mime||'audio/x-wav')+';base64,'+r.audio_base64);
@@ -57,7 +57,7 @@ async function speak(text,lang,kind,hintEl){
       hint('朗读引擎：'+r.provider+'（原生发声）');
     }
   }catch(e){
-    // 所选音色合成失败（Edge 端点/DeepSeek Key/API 未接通/系统失败）：明示回退，不静默冒充
+    // 所选音色合成失败（Edge 端点/DeepSeek·API Key/模型未识别/系统失败）：明示回退，不静默冒充
     hint('所选音色不可用，已回退系统语音：'+e);
     speakWeb(text,lang);
   }
@@ -127,7 +127,7 @@ if(new URLSearchParams(location.search).has('popup')){
   // Key 不再回填/存 localStorage：只存 Windows 凭据管理器（secret_set），
   // 翻译时 Rust 内部注入。旧版明文 Key 一次性迁移后清除。
   $('apiKey').value='';
-  $('apiBase').value=settings.apiBase; $('model').value=settings.model;
+  $('apiBase').value=settings.apiBase; $('model').value=settings.model; $('ttsModel').value=settings.ttsModel||'';
   $('autoTranslate').checked=settings.autoTranslate;
   $('autoTranslate').onchange=e=>{settings.autoTranslate=e.target.checked;store.set('settings',settings);};
   (async()=>{
@@ -143,7 +143,7 @@ if(new URLSearchParams(location.search).has('popup')){
     }catch(e){ /* 非 Windows stub：保持默认提示 */ }
   })();
   /* 统一音色列表：Edge 美式/英式 + DeepSeek + 系统(OneCore) + API 自动识别，
-     按 provider 分组；available=false 为未接通通道（如 API 识别音色），选中朗读时明示回退。 */
+     按 provider 分组；api:* 合成已接通（/audio/speech），失败时明示回退。 */
   const VOICE_GROUPS=[['edge','Edge（美式/英式）'],['deepseek','DeepSeek'],['api','API 自动识别'],['system','系统（OneCore）']];
   async function loadVoices(){
     let catalog=[];
@@ -163,7 +163,7 @@ if(new URLSearchParams(location.search).has('popup')){
   loadVoices();
   $('saveSettings').onclick=async()=>{
     const typedKey=$('apiKey').value.trim();
-    Object.assign(settings,{engine:$('engine').value,apiBase:$('apiBase').value,model:$('model').value,voiceId:$('voice').value,apiKey:''});
+    Object.assign(settings,{engine:$('engine').value,apiBase:$('apiBase').value,model:$('model').value,ttsModel:$('ttsModel').value.trim(),voiceId:$('voice').value,apiKey:''});
     store.set('settings',settings);
     $('saveSettings').textContent='保存中…';
     try{
@@ -175,6 +175,10 @@ if(new URLSearchParams(location.search).has('popup')){
       // 新增/更换 API 后自动识别音色并加入列表（只存音色元数据，不存 Key）
       if(settings.engine==='ai' || settings.apiBase){
         const found=await invoke('discover_api_voices',{apiBase:settings.apiBase,apiKey:typedKey||null});
+        if(found.tts_model && !settings.ttsModel){
+          settings.ttsModel=found.tts_model; $('ttsModel').value=found.tts_model;
+          store.set('settings',settings);
+        }
         if(found.voices.length){
           const known=new Set((settings.discoveredVoices||[]).map(v=>v.id));
           settings.discoveredVoices=[...(settings.discoveredVoices||[]),

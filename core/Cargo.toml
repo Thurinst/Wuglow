@@ -2,12 +2,15 @@
 resolver = "2"
 members = [
     "crates/types",
+    "crates/privacy",
     "crates/settings",
     "crates/memory",
     "crates/tts",
     "crates/translate",
     "crates/sync",
     "crates/mcp",
+    "crates/backup",
+    "crates/core",
     "native-host",
 ]
 
@@ -19,14 +22,19 @@ license = "MIT"
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+flate2 = "1"
 ureq = { version = "2", features = ["json", "tls"] }
 tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
 wuglow-types = { path = "crates/types" }
+wuglow-privacy = { path = "crates/privacy" }
 wuglow-settings = { path = "crates/settings" }
 wuglow-memory = { path = "crates/memory" }
 wuglow-translate = { path = "crates/translate" }
 wuglow-tts = { path = "crates/tts" }
+wuglow-sync = { path = "crates/sync" }
+wuglow-mcp = { path = "crates/mcp" }
+wuglow-core = { path = "crates/core" }
 
 [profile.release]
 opt-level = 2

@@ -1,0 +1,13 @@
+[package]
+name = "wuglow-privacy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Wuglow privacy policy: per-platform sensitive-source exclusion (macOS bundle id / Windows exe name / browser domain), collection gates, six-switch matrix. Pure functions, no IO."
+
+[dependencies]
+serde.workspace = true
+wuglow-types.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

@@ -4,7 +4,7 @@
 
 ### A 可直接实施（不需 hudie 决策/账号/付费/发布）
 
-本轮已实施（本地完成、未推送、未真机）：
+2027-01-02 上午已实施并推送（commit 2a3b174，未真机）：
 1. **core L2 ID 与 Mac 对齐**：`memory_point_id` 改为 Mac
    `memoryPointID` 同式 `l2:`+SHA256(term_id|type) 前 24 位
    （types 新增无依赖 `sha256_hex`，FIPS 向量单测）；旧格式
@@ -29,14 +29,23 @@
    与 Mac p3o 定版一致，`available=true`。`api:*` 识别音色
    合成仍未接（见下）。
 
-A 类剩余（可做未做，下一轮候选）：
-- core 本地备份导出/导入（Mac LocalBackup 已有；core 需与
-  BACKUP_FORMAT_SPEC 对齐格式后做，避免双格式）。
-- `api:*` 识别音色合成通道（需厂商 base/Key/模型映射进设置模型）。
-- wuglow-privacy / wuglow-core 门面 crate（架构 §2，Windows 壳
-  接入核心记忆时组装；现隐私判定在 settings+native-host）。
-- Mac M1 FFI 接入纯逻辑（架构 §8；需 Mac 真机验证链，风险中）。
-- native-host `sync.state` 真实现（依赖云同步，见 C）。
+2027-01-02 晚续做已实施（本地完成、待推送、未真机）：
+4. **core 本地备份**：新 crate `wuglow-backup`，对齐
+   BACKUP_FORMAT_SPEC（ZIP/manifest/SHA256/三模式/回滚点3个/
+   机密键整包拒绝/context 剥离），23 单测。差异：core 库
+   schema 未接管 Mac 24 表 v3，database 类别跨端不可互通
+   （history/settings/markdown 双向互通），强行导入写入前拒绝。
+5. **`api:*` 音色合成**：设置模型加 tts_model/secret_ref（Key
+   不进 JSON），core OpenAI 兼容 /audio/speech、tag 绑定防错发
+   Key、未识别模型/音色明示不编造，native-host 多 endpoint，
+   Windows 壳接通。真实厂商未调用（loopback mock 验）。
+6. **wuglow-privacy + wuglow-core 门面 + sync.state**：分端
+   敏感名单判定纯函数、门面组装六 crate、native-host 经门面
+   执行，sync.state 本地真快照（无 synced 假状态、云未部署明示）。
+
+A 类剩余（可做未做）：
+- Mac M1 FFI 接入纯逻辑（架构 §8 UniFFI；改 Mac 构建链，
+  需 CI macos + 真机验证，风险中，单独一轮做）。
 
 ### B 需 hudie 决策或本人操作
 

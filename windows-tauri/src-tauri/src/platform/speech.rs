@@ -14,6 +14,11 @@
 //! - `api:*`      新增 API 时自动识别的音色：保存 API 设置后由
 //!   command 层探测（已知厂商目录 + OpenAI 兼容 `/audio/voices`），
 //!   解析为同一结构存入设置，自动加入列表（`discover` 纯函数）。
+//!   合成已接通：`api:<tag>:<voice>` 按设置映射（api_base +
+//!   tts_model/识别到的语音模型）经核心 ApiTtsProvider 走 OpenAI
+//!   兼容 `POST {base}/audio/speech`；Key 只在 tag 与当前 api_base
+//!   厂商一致时从 Credential Manager 注入，不落明文、不串厂商；
+//!   模型未识别/失败明确报错，前端明示回退系统语音。
 //!
 //! 美式/英式即选不同 voice（§6.1），不再单独做口音开关。
 
@@ -135,17 +140,19 @@ pub fn known_provider_voices(api_base: &str) -> Vec<VoiceInfo> {
             .collect();
     }
     if base.contains("openai.com") {
-        return ["alloy", "echo", "fable", "onyx", "nova", "shimmer"]
+        // OpenAI 无音色列表接口，用官方声明目录（与 Mac p3o / 核心
+        // OPENAI_DECLARED_VOICES 同一份 11 项）。
+        return wuglow_tts::OPENAI_DECLARED_VOICES
             .iter()
             .map(|name| {
                 entry(
                     &format!("api:openai:{name}"),
                     &format!("OpenAI {name}"),
-                    "en-US",
+                    "",
                     "",
                     "api",
                     "api_discovered",
-                    false,
+                    true,
                 )
             })
             .collect();
@@ -178,7 +185,7 @@ pub fn parse_discovered_voices(json: &serde_json::Value, provider_tag: &str) -> 
                 "",
                 "api",
                 "api_discovered",
-                false,
+                true,
             )),
             serde_json::Value::Object(map) => {
                 let id = map
@@ -207,7 +214,7 @@ pub fn parse_discovered_voices(json: &serde_json::Value, provider_tag: &str) -> 
                     gender,
                     "api",
                     "api_discovered",
-                    false,
+                    true,
                 ))
             }
             _ => None,
@@ -234,16 +241,11 @@ fn sanitize_tag(s: &str) -> String {
     }
 }
 
-/// 从 api_base 提取厂商 tag（域名首段），供 `api:<tag>:<voice>` ID。
+/// 从 api_base 提取厂商 tag，供 `api:<tag>:<voice>` ID。走核心设置
+/// 模型同一映射（`api.openai.com` -> "openai"，不是域名首段 "api"），
+/// 与 core/native-host 的 endpoint 绑定口径一致。
 pub fn provider_tag_from_base(api_base: &str) -> String {
-    let host = api_base
-        .split("://")
-        .last()
-        .unwrap_or(api_base)
-        .split(['/', ':'])
-        .next()
-        .unwrap_or("");
-    sanitize_tag(host.split('.').next().unwrap_or("custom"))
+    wuglow_settings::vendor_tag_from_base(api_base)
 }
 
 /// 合并音色列表：内置 + 系统枚举 + API 识别，按 id 去重
@@ -251,7 +253,12 @@ pub fn provider_tag_from_base(api_base: &str) -> String {
 /// 但把 source 升级为 api_discovered 以示已识别到该 API）。
 pub fn merge_catalog(system: Vec<VoiceInfo>, discovered: Vec<VoiceInfo>) -> Vec<VoiceInfo> {
     let mut out = builtin_catalog();
-    for voice in discovered {
+    for mut voice in discovered {
+        // 旧版存下的 api:* 条目 available=false（当时合成未接通）；
+        // 通道已接通，合并时升级，避免列表仍标「预留」。
+        if voice.provider == "api" {
+            voice.available = true;
+        }
         if let Some(existing) = out.iter_mut().find(|v| v.id == voice.id) {
             existing.source = "api_discovered".to_string();
         } else {
@@ -290,11 +297,13 @@ pub fn voice_catalog(discovered: Vec<VoiceInfo>) -> PlatformResult<Vec<VoiceInfo
 }
 
 /// 结构化音色 ID 路由（纯函数）：返回 (provider, 裸 voice_id)。
-/// `api:*` 识别音色尚无合成通道（需厂商 base/Key/模型映射），
-/// 明示未接通，不冒充。
+/// `api:*` 的裸 ID 为 `<tag>:<voice>`（旧版无 tag 时为裸 voice）。
 pub fn route_voice(voice_id: &str) -> Option<(&'static str, &str)> {
     for prefix in ["edge", "deepseek", "system", "api"] {
-        if let Some(rest) = voice_id.strip_prefix(prefix).and_then(|r| r.strip_prefix(':')) {
+        if let Some(rest) = voice_id
+            .strip_prefix(prefix)
+            .and_then(|r| r.strip_prefix(':'))
+        {
             if !rest.is_empty() {
                 return Some((prefix, rest));
             }
@@ -314,9 +323,13 @@ fn synthesize_core(
     language: Option<&str>,
     rate: Option<f64>,
     api_base: Option<&str>,
+    model: Option<&str>,
+    tts_model: Option<&str>,
 ) -> PlatformResult<SpeechOutcome> {
     use base64::Engine;
-    use wuglow_tts::{AudioOutput, DeepSeekProvider, EdgeProvider, SpeakRequest, TtsProvider};
+    use wuglow_tts::{
+        ApiTtsProvider, AudioOutput, DeepSeekProvider, EdgeProvider, SpeakRequest, TtsProvider,
+    };
     use wuglow_types::{Lang, ProviderId, SecretString};
 
     let lang = Lang::new(language.unwrap_or("en-US"));
@@ -356,12 +369,73 @@ fn synthesize_core(
                 .map_err(|e| PlatformError::unavailable(format!("DeepSeek 朗读失败：{e}")))?;
             ("deepseek", out)
         }
-        _ => unreachable!("route_voice only yields edge/deepseek here"),
+        "api" => {
+            // 设置映射（核心 ApiEndpoint）：base + 语音模型 + Key 槽位。
+            // 先验厂商绑定与模型，再取 Key——tag 与当前 api_base 不符
+            // 或模型未识别时不取用已存 Key、不发请求，明示原因。
+            let base = api_base.map(str::trim).filter(|b| !b.is_empty());
+            let Some(base) = base else {
+                return Err(PlatformError::unavailable(format!(
+                    "音色 api:{voice} 需先在翻译服务里保存 API 地址与 Key（当前未填 API 地址）"
+                )));
+            };
+            let (tag, bare_voice) = match voice.split_once(':') {
+                Some((tag, v)) if !v.trim().is_empty() => (tag.to_string(), v.to_string()),
+                _ => (provider_tag_from_base(base), voice.to_string()),
+            };
+            // 旧版 tag 提取把 api.* 域名都记成 "api"；单端点壳里视为
+            // 当前端点的遗留条目，重新保存 API 后会以正确 tag 识别。
+            let base_tag = provider_tag_from_base(base);
+            if tag != base_tag && tag != "api" {
+                return Err(PlatformError::unavailable(format!(
+                    "音色 api:{voice} 属于厂商 {tag}，当前 API 地址是 {base}（厂商 {base_tag}），未取用已存 Key、未发送请求；请切回该厂商 API 或重新识别音色"
+                )));
+            }
+            let endpoint = wuglow_settings::ApiEndpoint {
+                id: base_tag.clone(),
+                display_name: base_tag.clone(),
+                base_url: base.to_string(),
+                model: model.map(String::from),
+                tts_model: tts_model.map(String::from),
+                secret_ref: Some("api_key".to_string()),
+                discover_tts_voices: true,
+            };
+            let Some(speech_model) = endpoint.resolved_tts_model() else {
+                return Err(PlatformError::unavailable(format!(
+                    "未识别到 {base_tag} 的语音模型（保存 API 时未从模型列表识别到语音模型），未编造模型、未取用已存 Key；请在翻译服务里填写语音模型"
+                )));
+            };
+            let key =
+                super::secrets::get(&endpoint.secret_slot())?.filter(|k| !k.trim().is_empty());
+            let Some(key) = key else {
+                return Err(PlatformError::unavailable(
+                    "API 音色未配置 API Key，请在翻译服务里保存 Key",
+                ));
+            };
+            req.voice_provider = Some(ProviderId::Api);
+            req.voice_id = Some(format!("{base_tag}:{bare_voice}"));
+            let out = ApiTtsProvider::new(
+                base_tag,
+                endpoint.display_name.clone(),
+                base.to_string(),
+                Some(speech_model),
+                Some(SecretString::new(key)),
+            )
+            .synthesize(&req)
+            .map_err(|e| PlatformError::unavailable(format!("API 朗读失败：{e}")))?;
+            ("api", out)
+        }
+        _ => unreachable!("route_voice only yields edge/deepseek/api here"),
     };
     match output {
-        AudioOutput::Bytes { mime, bytes, voice_id } => Ok(SpeechOutcome {
+        AudioOutput::Bytes {
+            mime,
+            bytes,
+            voice_id,
+        } => Ok(SpeechOutcome {
             provider: provider_id.to_string(),
             voice_name: Some(voice_id.clone()),
+            // 核心 api:* 输出已带 <tag>:<voice>，拼前缀即完整选择 ID。
             voice_id: Some(format!("{provider_id}:{voice_id}")),
             mime: Some(mime),
             audio_base64: Some(base64::engine::general_purpose::STANDARD.encode(bytes)),
@@ -374,29 +448,27 @@ fn synthesize_core(
 }
 
 /// 合成朗读。`voice_id` 为结构化 ID（见模块头）：`edge:*` /
-/// `deepseek:*` 经共享核心合成（跨平台）；`system:*` 或裸 OneCore
-/// ID 走 OneCore，失败 SAPI 兜底；`api:*` 明示未接通，前端回退。
+/// `deepseek:*` / `api:*` 经共享核心合成（跨平台，api 走 OpenAI
+/// 兼容 /audio/speech）；`system:*` 或裸 OneCore ID 走 OneCore，
+/// 失败 SAPI 兜底。`model`/`tts_model` 为设置里的翻译模型与语音
+/// 模型（语音模型可由保存 API 时从模型列表自动识别填入）。
 pub fn synthesize(
     text: &str,
     language: Option<&str>,
     voice_id: Option<&str>,
     rate: Option<f64>,
     api_base: Option<&str>,
+    model: Option<&str>,
+    tts_model: Option<&str>,
 ) -> PlatformResult<SpeechOutcome> {
     if text.trim().is_empty() {
         return Err(PlatformError::invalid("朗读文本为空"));
     }
     if let Some(id) = voice_id {
-        match route_voice(id) {
-            Some((provider @ ("edge" | "deepseek"), voice)) => {
-                return synthesize_core(provider, voice, text, language, rate, api_base);
-            }
-            Some(("api", _)) => {
-                return Err(PlatformError::unavailable(format!(
-                    "音色 {id} 为 API 识别音色，合成通道尚未接通（需厂商地址/Key/模型映射）"
-                )));
-            }
-            _ => {}
+        if let Some((provider @ ("edge" | "deepseek" | "api"), voice)) = route_voice(id) {
+            return synthesize_core(
+                provider, voice, text, language, rate, api_base, model, tts_model,
+            );
         }
     }
     #[cfg(windows)]
@@ -594,7 +666,9 @@ mod tests {
         // 英式现行目录 Hollie/Oliver（Sonia/Ryan 已下架，Mac p3o 实查）。
         assert!(cat.iter().any(|v| v.id == "edge:en-GB-HollieNeural"));
         assert!(cat.iter().any(|v| v.id == "edge:en-GB-OliverNeural"));
-        assert!(!cat.iter().any(|v| v.id.contains("Sonia") || v.id.contains("Ryan")));
+        assert!(!cat
+            .iter()
+            .any(|v| v.id.contains("Sonia") || v.id.contains("Ryan")));
         assert!(cat.iter().any(|v| v.id == "edge:zh-CN-YunxiNeural"));
         assert!(cat.iter().any(|v| v.id == "deepseek:stella"));
         assert!(cat.iter().any(|v| v.id == "deepseek:tide"));
@@ -623,12 +697,44 @@ mod tests {
             Some("deepseek:stella"),
             None,
             Some("https://api.openai.com/v1"),
+            None,
+            None,
         )
         .unwrap_err();
         assert!(err.message.contains("未取用已存 Key"), "{}", err.message);
-        // api:* 识别音色明示未接通。
-        let err = synthesize("hello", None, Some("api:acme:v1"), None, None).unwrap_err();
-        assert!(err.message.contains("尚未接通"), "{}", err.message);
+    }
+
+    #[test]
+    fn api_voice_gating_no_key_leak_no_invented_model() {
+        // 未填 API 地址：明示，不发请求。
+        let err =
+            synthesize("hello", None, Some("api:acme:v1"), None, None, None, None).unwrap_err();
+        assert!(err.message.contains("未填 API 地址"), "{}", err.message);
+        // tag 与当前 api_base 厂商不符：不取 Key、不串厂商。
+        let err = synthesize(
+            "hello",
+            None,
+            Some("api:acme:v1"),
+            None,
+            Some("https://api.openai.com/v1"),
+            None,
+            None,
+        )
+        .unwrap_err();
+        assert!(err.message.contains("未取用已存 Key"), "{}", err.message);
+        // 厂商对但语音模型未识别（未知厂商 + 聊天模型）：不编造模型。
+        let err = synthesize(
+            "hello",
+            None,
+            Some("api:acme:v1"),
+            None,
+            Some("https://tts.acme.io/v1"),
+            Some("acme-chat"),
+            None,
+        )
+        .unwrap_err();
+        assert!(err.message.contains("未识别到"), "{}", err.message);
+        assert!(err.message.contains("未编造模型"), "{}", err.message);
     }
 
     #[test]
@@ -636,7 +742,9 @@ mod tests {
         let ds = known_provider_voices("https://api.deepseek.com/v1");
         assert_eq!(ds.len(), 2);
         assert!(ds.iter().all(|v| v.source == "api_discovered"));
-        assert_eq!(known_provider_voices("https://api.openai.com/v1").len(), 6);
+        let openai = known_provider_voices("https://api.openai.com/v1");
+        assert_eq!(openai.len(), 11);
+        assert!(openai.iter().all(|v| v.available));
         assert!(known_provider_voices("https://example.com/v1").is_empty());
     }
 
@@ -647,6 +755,7 @@ mod tests {
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].id, "api:acme:v1");
         assert_eq!(out[1].id, "api:acme:v2");
+        assert!(out.iter().all(|v| v.available));
         assert!(parse_discovered_voices(&serde_json::json!({"nope":1}), "acme").is_empty());
     }
 
@@ -671,7 +780,24 @@ mod tests {
 
     #[test]
     fn provider_tag_extraction() {
-        assert_eq!(provider_tag_from_base("https://api.deepseek.com/v1"), "api");
-        assert_eq!(provider_tag_from_base("https://tts.acme.io"), "tts");
+        // 厂商 tag 不是域名首段：api.*/tts.* 前缀要去掉。
+        assert_eq!(
+            provider_tag_from_base("https://api.deepseek.com/v1"),
+            "deepseek"
+        );
+        assert_eq!(
+            provider_tag_from_base("https://api.openai.com/v1"),
+            "openai"
+        );
+        assert_eq!(provider_tag_from_base("https://tts.acme.io"), "acme");
+    }
+
+    #[test]
+    fn merge_upgrades_legacy_api_available() {
+        let mut legacy = parse_discovered_voices(&serde_json::json!([{"id":"v1"}]), "acme");
+        legacy[0].available = false;
+        let merged = merge_catalog(Vec::new(), legacy);
+        let v = merged.iter().find(|v| v.id == "api:acme:v1").unwrap();
+        assert!(v.available, "旧存 api:* 条目合并时升级为已接通");
     }
 }

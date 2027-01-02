@@ -23,6 +23,8 @@ png = "0.17"
 # 共享 Rust 核心（§2/§6）：Edge/DeepSeek TTS 合成通道
 wuglow-types = { path = "../../core/crates/types" }
 wuglow-tts = { path = "../../core/crates/tts" }
+# 设置模型映射（api:* 厂商 base/语音模型/Key 槽位，§6.1）
+wuglow-settings = { path = "../../core/crates/settings" }
 
 # Windows 平台层（platform/ 模块，cfg(windows) 隔离；非 Windows 走 stub）
 [target.'cfg(windows)'.dependencies]

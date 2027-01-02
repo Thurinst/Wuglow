@@ -991,6 +991,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
+name = "wuglow-backup"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "wuglow-memory",
+ "wuglow-types",
+]
+
+[[package]]
+name = "wuglow-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "wuglow-mcp",
+ "wuglow-memory",
+ "wuglow-privacy",
+ "wuglow-settings",
+ "wuglow-sync",
+ "wuglow-translate",
+ "wuglow-tts",
+ "wuglow-types",
+]
+
+[[package]]
 name = "wuglow-mcp"
 version = "0.1.0"
 dependencies = [
@@ -1017,10 +1045,22 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "wuglow-core",
  "wuglow-memory",
+ "wuglow-privacy",
  "wuglow-settings",
+ "wuglow-sync",
  "wuglow-translate",
  "wuglow-tts",
+ "wuglow-types",
+]
+
+[[package]]
+name = "wuglow-privacy"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
  "wuglow-types",
 ]
 
@@ -1030,6 +1070,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "wuglow-privacy",
  "wuglow-types",
 ]
 

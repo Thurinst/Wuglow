@@ -1,0 +1,18 @@
+[package]
+name = "wuglow-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Wuglow core facade: assembles memory/tts/translate/sync/settings/privacy/mcp behind one stable API for shells (Tauri command / FFI / native host). No platform code."
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+wuglow-types.workspace = true
+wuglow-privacy.workspace = true
+wuglow-settings.workspace = true
+wuglow-memory.workspace = true
+wuglow-translate.workspace = true
+wuglow-tts.workspace = true
+wuglow-sync.workspace = true
+wuglow-mcp.workspace = true

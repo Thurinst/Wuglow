@@ -1,0 +1,76 @@
+# Wuglow Windows Tauri Build
+# 目标位置：.github/workflows/windows-build.yml
+# 说明：GitHub App 无 workflows 权限（推送 .github/workflows/* 返回 403），
+# 须由仓库所有者在网页端新建 .github/workflows/windows-build.yml
+# 并粘贴本文件全文（步骤见同目录 README.md）。
+# 2027-01-02 修订：仓库内没有 mac-无感翻译/icon-1024.png（二进制未入库），
+# 图标改为从仓库内已有的 IconB64 base64 素材解码后现生成。
+name: Windows Tauri Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "windows-tauri/**"
+      - ".github/workflows/windows-build.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: windows-tauri
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Rust (MSVC)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows-tauri/src-tauri
+
+      - name: Install Tauri CLI
+        run: npm install
+
+      # 仓库内 src-tauri/icons/ 不存在（二进制图标无法经 GitHub App 快照推送），
+      # 且 mac-无感翻译/icon-1024.png 同样未入库；仓库内只有 IconB64/*.b64。
+      # 这里解码 512@2x（即 1024x1024）素材，再用 tauri icon 生成
+      # icon.ico / 128x128.png / 32x32.png 到 src-tauri/icons/。
+      - name: Generate icons from IconB64
+        run: |
+          $b64 = Get-Content -Raw "../mac-无感翻译/IconB64/icon_512x512@2x.png.b64"
+          [IO.File]::WriteAllBytes("$PWD/app-icon.png", [Convert]::FromBase64String($b64))
+          npx tauri icon app-icon.png -o src-tauri/icons
+
+      - name: Build (msi + nsis exe)
+        run: npx tauri build
+
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: wuglow-windows-2.3.0
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            windows-tauri/src-tauri/target/release/bundle/msi/*.msi
+            windows-tauri/src-tauri/target/release/bundle/nsis/*.exe
+            windows-tauri/src-tauri/target/release/wuglow-windows.exe

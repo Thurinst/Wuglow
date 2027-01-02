@@ -336,14 +336,19 @@ async fn voice_catalog(discovered: Option<Vec<VoiceInfo>>) -> Result<Vec<VoiceIn
 struct DiscoverOutcome {
     voices: Vec<VoiceInfo>,
     note: String,
+    /// 从 /models 识别到的语音模型（供前端填入设置 ttsModel）；
+    /// 模型不是音色，不再把模型名冒充音色条目。
+    tts_model: Option<String>,
 }
 
 /// 新增 API 时自动识别音色并加入列表：
 /// 1) 已知厂商（DeepSeek/OpenAI）按域名直接给出目录；
-/// 2) 未知厂商探测 OpenAI 兼容 `GET {base}/audio/voices`；
-/// 3) 仍无则看 `/models` 里是否有 tts 模型，有则以模型名为条目。
-/// 识别不到返回空 + 说明，不编造音色。Key 只用于本次探测请求头，
-/// 不落盘（存 Key 走 secret_set）。
+/// 2) 未知厂商探测 OpenAI 兼容 `GET {base}/audio/voices`、`/voices`；
+/// 3) 仍无音色则看 `/models` 里是否有语音模型，有则作为 tts_model
+///    返回供设置保存（模型不是音色，不冒充音色条目）。
+/// 识别不到返回空 + 说明，不编造音色。Key 只用于本次探测请求头：
+/// 前端刚输入的优先，否则壳从 Credential Manager 注入已存 Key；
+/// 不落盘、不回传前端（存 Key 走 secret_set）。
 #[tauri::command]
 async fn discover_api_voices(
     api_base: String,
@@ -360,10 +365,17 @@ async fn discover_api_voices(
             return Ok(DiscoverOutcome {
                 note: format!("已识别厂商音色 {} 个", known.len()),
                 voices: known,
+                tts_model: None,
             });
         }
         let tag = platform::speech::provider_tag_from_base(&base);
-        let key = api_key.unwrap_or_default();
+        let key = match api_key.filter(|k| !k.trim().is_empty()) {
+            Some(k) => k,
+            None => platform::secrets::get("api_key")
+                .ok()
+                .flatten()
+                .unwrap_or_default(),
+        };
         let get_json = |url: &str| -> Option<serde_json::Value> {
             let mut req = ureq::get(url);
             if !key.trim().is_empty() {
@@ -373,7 +385,9 @@ async fn discover_api_voices(
         };
         for url in [
             format!("{base}/audio/voices"),
+            format!("{base}/voices"),
             format!("{base}/v1/audio/voices"),
+            format!("{base}/v1/voices"),
         ] {
             if let Some(json) = get_json(&url) {
                 let voices = platform::speech::parse_discovered_voices(&json, &tag);
@@ -381,13 +395,14 @@ async fn discover_api_voices(
                     return Ok(DiscoverOutcome {
                         note: format!("从 {url} 识别到音色 {} 个", voices.len()),
                         voices,
+                        tts_model: None,
                     });
                 }
             }
         }
         for url in [format!("{base}/models"), format!("{base}/v1/models")] {
             if let Some(json) = get_json(&url) {
-                let tts_models: Vec<VoiceInfo> = json
+                let tts_models: Vec<String> = json
                     .get("data")
                     .and_then(|d| d.as_array())
                     .map(|arr| {
@@ -397,37 +412,37 @@ async fn discover_api_voices(
                                 let id = id.to_ascii_lowercase();
                                 id.contains("tts") || id.contains("speech")
                             })
-                            .map(|id| VoiceInfo {
-                                id: format!("api:{tag}:{id}"),
-                                name: id.to_string(),
-                                language: String::new(),
-                                gender: String::new(),
-                                provider: "api".to_string(),
-                                source: "api_discovered".to_string(),
-                                available: false,
-                            })
+                            .map(String::from)
                             .collect()
                     })
                     .unwrap_or_default();
-                if !tts_models.is_empty() {
+                if let Some(first) = tts_models.first() {
                     return Ok(DiscoverOutcome {
-                        note: format!("从模型列表识别到语音模型 {} 个", tts_models.len()),
-                        voices: tts_models,
+                        note: format!(
+                            "未从该 API 识别到音色列表（无 /audio/voices）；识别到语音模型 {}（共 {} 个），已填入语音模型，音色需手动确认该厂商 voice_id",
+                            first,
+                            tts_models.len()
+                        ),
+                        voices: Vec::new(),
+                        tts_model: Some(first.clone()),
                     });
                 }
             }
         }
         Ok(DiscoverOutcome {
             voices: Vec::new(),
-            note: "未从该 API 识别到音色（无 /audio/voices 且模型列表无语音模型）".to_string(),
+            note: "未从该 API 识别到音色（无 /audio/voices 且模型列表无语音模型），未编造音色".to_string(),
+            tts_model: None,
         })
     })
     .await
 }
 
-/// 朗读：edge:/deepseek: 经共享核心合成（DeepSeek 仅当 api_base
-/// 指向 deepseek.com 时取已存 Key）；system:* 走 OneCore（WAV 字节
-/// 前端播放），失败 SAPI 兜底；api: 未接通明确报错，前端明示回退。
+/// 朗读：edge:/deepseek:/api: 经共享核心合成（DeepSeek 仅当
+/// api_base 指向 deepseek.com 时取已存 Key；api: 按 tag 绑定当前
+/// api_base + 语音模型映射走 /audio/speech）；system:* 走 OneCore
+/// （WAV 字节前端播放），失败 SAPI 兜底。失败明确报错，前端明示
+/// 回退系统语音并显示实际 provider。
 #[tauri::command]
 async fn speech_synthesize(
     text: String,
@@ -435,6 +450,8 @@ async fn speech_synthesize(
     voice_id: Option<String>,
     rate: Option<f64>,
     api_base: Option<String>,
+    model: Option<String>,
+    tts_model: Option<String>,
 ) -> Result<SpeechOutcome, String> {
     blocking(move || {
         perr(platform::speech::synthesize(
@@ -443,6 +460,8 @@ async fn speech_synthesize(
             voice_id.as_deref(),
             rate,
             api_base.as_deref(),
+            model.as_deref(),
+            tts_model.as_deref(),
         ))
     })
     .await

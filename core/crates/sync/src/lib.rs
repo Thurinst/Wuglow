@@ -20,7 +20,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use wuglow_memory::StoredEvent;
 use wuglow_settings::Settings;
-use wuglow_types::{uuid_v7, CoreError, DeviceId, ErrorCode, Result, SecretString};
+use wuglow_types::{
+    now_unix_secs, uuid_v7, Action, CoreError, DeviceId, ErrorCode, EventDraft, Result,
+    SecretString,
+};
 
 // ----------------------------------------------------------------- transport
 
@@ -77,8 +80,14 @@ impl HttpTransport for UreqTransport {
 pub enum AuthState {
     LoggedOut,
     /// Registered but email not verified: sync is blocked (403口径).
-    Unverified { user_id: String, email: String },
-    LoggedIn { user_id: String, email: String },
+    Unverified {
+        user_id: String,
+        email: String,
+    },
+    LoggedIn {
+        user_id: String,
+        email: String,
+    },
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -129,6 +138,42 @@ impl HistoryItem {
             server_updated_at: None,
         })
     }
+    /// Build an upload item from a just-recorded L0 draft (facade /
+    /// native-host enqueue path). Same filter as `from_event`:
+    /// translate events with a translation only, never context_text.
+    pub fn from_draft(
+        draft: &EventDraft,
+        event_id: &str,
+        fallback_device: &str,
+    ) -> Option<HistoryItem> {
+        if draft.action != Action::Translate {
+            return None;
+        }
+        Some(HistoryItem {
+            id: event_id.to_string(),
+            source_text: draft.surface.clone(),
+            translated_text: draft.translation_text.clone()?,
+            source_lang: draft
+                .source_lang
+                .as_ref()
+                .map(|l| l.as_str().to_string())
+                .unwrap_or_default(),
+            target_lang: draft
+                .target_lang
+                .as_ref()
+                .map(|l| l.as_str().to_string())
+                .unwrap_or_default(),
+            app_context: draft.app_context.clone(),
+            device_id: draft
+                .device_id
+                .as_ref()
+                .map(|d| d.as_str().to_string())
+                .unwrap_or_else(|| fallback_device.to_string()),
+            client_created_at: draft.occurred_at,
+            deleted_at: None,
+            server_updated_at: None,
+        })
+    }
     pub fn is_tombstone(&self) -> bool {
         self.deleted_at.is_some()
     }
@@ -146,6 +191,61 @@ pub fn server_wins(local_server_updated_at: Option<&str>, remote: &HistoryItem) 
 
 // -------------------------------------------------------------------- client
 
+/// Coarse local sync status for UI / native-host `sync.state`.
+/// There is intentionally no `Synced` variant: local knowledge alone
+/// cannot establish that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncStatus {
+    /// No sync server URL configured; nothing is sent anywhere.
+    NotConfigured,
+    /// Server configured but the cloud_sync privacy switch is off.
+    SyncDisabled,
+    LoggedOut,
+    /// Registered, email unverified: sync blocked (403口径).
+    EmailUnverified,
+    /// Logged in with items queued in the local outbox.
+    PendingPush,
+    /// Logged in, outbox empty. Server state not verified by this call.
+    Ready,
+}
+impl SyncStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            SyncStatus::NotConfigured => "not_configured",
+            SyncStatus::SyncDisabled => "sync_disabled",
+            SyncStatus::LoggedOut => "logged_out",
+            SyncStatus::EmailUnverified => "email_unverified",
+            SyncStatus::PendingPush => "pending_push",
+            SyncStatus::Ready => "ready",
+        }
+    }
+}
+
+/// Serializable local sync snapshot (see `SyncClient::local_state`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LocalSyncState {
+    pub status: SyncStatus,
+    pub configured: bool,
+    pub cloud_sync_enabled: bool,
+    /// "logged_out" | "email_unverified" | "logged_in"
+    pub auth_state: String,
+    pub logged_in: bool,
+    pub user_id: Option<String>,
+    pub email: Option<String>,
+    /// Items queued in this process's outbox awaiting push.
+    pub pending_outbox: usize,
+    /// The outbox is not persisted across restarts yet.
+    pub outbox_persistent: bool,
+    pub cursor_present: bool,
+    /// Last successful push/pull in this process (unix seconds).
+    pub last_push_at: Option<i64>,
+    pub last_pull_at: Option<i64>,
+    /// Always false for a local snapshot —明示, never faked.
+    pub cloud_state_known: bool,
+    pub note: String,
+}
+
 pub struct SyncClient {
     base_url: Option<String>,
     device_id: DeviceId,
@@ -154,8 +254,14 @@ pub struct SyncClient {
     access_token: Option<SecretString>,
     refresh_token: Option<SecretString>,
     /// Pending history items awaiting push (FIFO, drained on success).
+    /// Process-local only: not persisted across restarts (no watermark
+    /// table yet), so `local_state` reports it as such.
     outbox: VecDeque<HistoryItem>,
     cursor: Option<String>,
+    /// Unix seconds of the last successful push/pull *in this process*;
+    /// `None` = none observed, never a claim about the cloud.
+    last_push_at: Option<i64>,
+    last_pull_at: Option<i64>,
 }
 
 impl SyncClient {
@@ -176,11 +282,29 @@ impl SyncClient {
             refresh_token: None,
             outbox: VecDeque::new(),
             cursor: None,
+            last_push_at: None,
+            last_pull_at: None,
         }
     }
 
     pub fn is_configured(&self) -> bool {
         self.base_url.as_deref().is_some_and(|u| !u.is_empty())
+    }
+    pub fn base_url(&self) -> Option<&str> {
+        self.base_url.as_deref().filter(|u| !u.is_empty())
+    }
+    /// Point at a different server (settings change) without dropping
+    /// auth or the queued outbox.
+    pub fn set_base_url(&mut self, base_url: Option<String>) {
+        self.base_url = base_url
+            .map(|u| u.trim().trim_end_matches('/').to_string())
+            .filter(|u| !u.is_empty());
+    }
+    pub fn device_id(&self) -> &DeviceId {
+        &self.device_id
+    }
+    pub fn set_device_id(&mut self, device_id: DeviceId) {
+        self.device_id = device_id;
     }
     pub fn cursor(&self) -> Option<&str> {
         self.cursor.as_deref()
@@ -201,6 +325,18 @@ impl SyncClient {
             if let Some(item) = HistoryItem::from_event(ev, self.device_id.as_str()) {
                 self.enqueue(item);
             }
+        }
+    }
+
+    /// Queue a just-recorded draft for push; returns true if queued.
+    pub fn enqueue_draft(&mut self, draft: &EventDraft, event_id: &str) -> bool {
+        match HistoryItem::from_draft(draft, event_id, self.device_id.as_str()) {
+            Some(item) => {
+                let before = self.outbox.len();
+                self.enqueue(item);
+                self.outbox.len() > before
+            }
+            None => false,
         }
     }
 
@@ -233,7 +369,9 @@ impl SyncClient {
         if idempotent_write {
             headers.push(("Idempotency-Key".into(), uuid_v7()));
         }
-        let resp = self.transport.request(method, &self.url(path)?, &headers, body)?;
+        let resp = self
+            .transport
+            .request(method, &self.url(path)?, &headers, body)?;
         if (200..300).contains(&resp.status) {
             return Ok(resp.body);
         }
@@ -249,12 +387,25 @@ impl SyncClient {
             false,
             true,
         )?;
-        let user_id = v.get("user_id").and_then(|x| x.as_str()).unwrap_or_default().to_string();
-        let verified = v.get("email_verified").and_then(|x| x.as_bool()).unwrap_or(false);
+        let user_id = v
+            .get("user_id")
+            .and_then(|x| x.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let verified = v
+            .get("email_verified")
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false);
         self.auth = if verified {
-            AuthState::LoggedIn { user_id, email: email.into() }
+            AuthState::LoggedIn {
+                user_id,
+                email: email.into(),
+            }
         } else {
-            AuthState::Unverified { user_id, email: email.into() }
+            AuthState::Unverified {
+                user_id,
+                email: email.into(),
+            }
         };
         Ok(())
     }
@@ -270,12 +421,25 @@ impl SyncClient {
         self.store_tokens(&v);
         // Resolve identity/verification via /auth/me.
         let me = self.call("GET", "/auth/me", None, true, false)?;
-        let user_id = me.get("user_id").and_then(|x| x.as_str()).unwrap_or_default().to_string();
-        let verified = me.get("email_verified").and_then(|x| x.as_bool()).unwrap_or(false);
+        let user_id = me
+            .get("user_id")
+            .and_then(|x| x.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let verified = me
+            .get("email_verified")
+            .and_then(|x| x.as_bool())
+            .unwrap_or(false);
         self.auth = if verified {
-            AuthState::LoggedIn { user_id, email: email.into() }
+            AuthState::LoggedIn {
+                user_id,
+                email: email.into(),
+            }
         } else {
-            AuthState::Unverified { user_id, email: email.into() }
+            AuthState::Unverified {
+                user_id,
+                email: email.into(),
+            }
         };
         Ok(())
     }
@@ -366,7 +530,11 @@ impl SyncClient {
         let mut done: Vec<String> = Vec::new();
         if let Some(results) = v.get("results").and_then(|r| r.as_array()) {
             for r in results {
-                let id = r.get("id").and_then(|x| x.as_str()).unwrap_or_default().to_string();
+                let id = r
+                    .get("id")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or_default()
+                    .to_string();
                 match r.get("status").and_then(|x| x.as_str()) {
                     Some("created") | Some("updated") => {
                         report.pushed += 1;
@@ -381,6 +549,7 @@ impl SyncClient {
             }
         }
         self.outbox.retain(|i| !done.contains(&i.id));
+        self.last_push_at = Some(now_unix_secs());
         Ok(report)
     }
 
@@ -407,6 +576,7 @@ impl SyncClient {
             self.cursor = Some(next.to_string());
             report.next_cursor = Some(next.to_string());
         }
+        self.last_pull_at = Some(now_unix_secs());
         Ok((items, report))
     }
 
@@ -433,6 +603,57 @@ impl SyncClient {
         });
         self.call("PUT", "/settings", Some(&body), true, true)?;
         Ok(())
+    }
+
+    /// Local sync state, computed without any network call: configured /
+    /// enabled / login / queued counts exactly as this process knows
+    /// them. It never claims the cloud is in sync — `cloud_state_known`
+    /// is always false here; only a real push/pull (or the server
+    /// `sync_state` call below, which needs production deployment)
+    /// can speak for the server side.
+    pub fn local_state(&self, cloud_sync_enabled: bool) -> LocalSyncState {
+        let configured = self.is_configured();
+        let (auth_state, user_id, email) = match &self.auth {
+            AuthState::LoggedOut => ("logged_out", None, None),
+            AuthState::Unverified { user_id, email } => (
+                "email_unverified",
+                Some(user_id.clone()),
+                Some(email.clone()),
+            ),
+            AuthState::LoggedIn { user_id, email } => {
+                ("logged_in", Some(user_id.clone()), Some(email.clone()))
+            }
+        };
+        let status = if !configured {
+            SyncStatus::NotConfigured
+        } else if !cloud_sync_enabled {
+            SyncStatus::SyncDisabled
+        } else {
+            match &self.auth {
+                AuthState::LoggedOut => SyncStatus::LoggedOut,
+                AuthState::Unverified { .. } => SyncStatus::EmailUnverified,
+                AuthState::LoggedIn { .. } if !self.outbox.is_empty() => SyncStatus::PendingPush,
+                // Logged in, nothing queued locally. Deliberately not
+                // "synced": the server was not queried.
+                AuthState::LoggedIn { .. } => SyncStatus::Ready,
+            }
+        };
+        LocalSyncState {
+            status,
+            configured,
+            cloud_sync_enabled,
+            auth_state: auth_state.to_string(),
+            logged_in: matches!(self.auth, AuthState::LoggedIn { .. }),
+            user_id,
+            email,
+            pending_outbox: self.outbox.len(),
+            outbox_persistent: false,
+            cursor_present: self.cursor.is_some(),
+            last_push_at: self.last_push_at,
+            last_pull_at: self.last_pull_at,
+            cloud_state_known: false,
+            note: "local state only; server not queried (cloud deployment retained)".to_string(),
+        }
     }
 
     pub fn sync_state(&mut self) -> Result<serde_json::Value> {
@@ -638,5 +859,86 @@ mod tests {
         let json = serde_json::to_string(&item).unwrap();
         assert!(!json.contains("context_text"));
         assert_eq!(item.app_context.as_deref(), Some("github.com"));
+    }
+
+    #[test]
+    fn local_state_reports_each_stage_without_network() {
+        // Not configured: even with the switch on, nothing pretends.
+        let c = SyncClient::new(None, DeviceId::new("dev-1"));
+        let st = c.local_state(true);
+        assert_eq!(st.status, SyncStatus::NotConfigured);
+        assert!(!st.configured && !st.logged_in && !st.cloud_state_known);
+        assert_eq!(st.pending_outbox, 0);
+        assert_eq!(st.last_push_at, None);
+
+        // Configured but switch off.
+        let mut c = client(vec![]);
+        assert_eq!(c.local_state(false).status, SyncStatus::SyncDisabled);
+        // Switch on, logged out.
+        assert_eq!(c.local_state(true).status, SyncStatus::LoggedOut);
+        // Unverified blocks sync distinctly.
+        c.auth = AuthState::Unverified {
+            user_id: "u".into(),
+            email: "a@b.c".into(),
+        };
+        let st = c.local_state(true);
+        assert_eq!(st.status, SyncStatus::EmailUnverified);
+        assert!(!st.logged_in);
+        // Logged in, empty outbox: ready, explicitly not "synced".
+        c.auth = AuthState::LoggedIn {
+            user_id: "u".into(),
+            email: "a@b.c".into(),
+        };
+        let st = c.local_state(true);
+        assert_eq!(st.status, SyncStatus::Ready);
+        assert!(st.logged_in && !st.cloud_state_known);
+        // Queued item: pending count is real.
+        c.enqueue(HistoryItem {
+            id: "1".into(),
+            source_text: "brake".into(),
+            translated_text: "刹车".into(),
+            source_lang: "en".into(),
+            target_lang: "zh-CN".into(),
+            app_context: None,
+            device_id: "dev-1".into(),
+            client_created_at: 0,
+            deleted_at: None,
+            server_updated_at: None,
+        });
+        let st = c.local_state(true);
+        assert_eq!(st.status, SyncStatus::PendingPush);
+        assert_eq!(st.pending_outbox, 1);
+        assert!(!st.outbox_persistent);
+        // set_base_url preserves auth + outbox.
+        c.set_base_url(Some("https://other.example.com/v1/".into()));
+        assert_eq!(c.base_url(), Some("https://other.example.com/v1"));
+        assert_eq!(c.local_state(true).pending_outbox, 1);
+        c.set_base_url(None);
+        assert_eq!(c.local_state(true).status, SyncStatus::NotConfigured);
+    }
+
+    #[test]
+    fn enqueue_draft_filters_non_history_and_context() {
+        let mut c = client(vec![]);
+        let mut draft = EventDraft::new(
+            Action::Translate,
+            wuglow_types::Entry::Selection,
+            wuglow_types::ClientSource::BrowserExtension,
+            "brake",
+        );
+        draft.translation_text = Some("刹车".into());
+        draft.context_text = Some("secret context".into());
+        assert!(c.enqueue_draft(&draft, "ev-1"));
+        assert!(!c.enqueue_draft(&draft, "ev-1"), "dedupe by event id");
+        let json = serde_json::to_string(&c.local_state(true)).unwrap();
+        assert!(!json.contains("secret context"));
+        let click = EventDraft::new(
+            Action::PlayOriginal,
+            wuglow_types::Entry::Selection,
+            wuglow_types::ClientSource::BrowserExtension,
+            "brake",
+        );
+        assert!(!c.enqueue_draft(&click, "ev-2"));
+        assert_eq!(c.outbox_len(), 1);
     }
 }

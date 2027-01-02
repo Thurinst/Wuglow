@@ -9,3 +9,4 @@ description = "Wuglow shared settings model, validation and migration. Shells ow
 serde.workspace = true
 serde_json.workspace = true
 wuglow-types.workspace = true
+wuglow-privacy.workspace = true
