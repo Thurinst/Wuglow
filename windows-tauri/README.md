@@ -24,9 +24,12 @@
 
 设置页音色下拉按 provider 分组，设置只存结构化 ID：
 
-- `edge:en-US-*` / `edge:en-GB-*` / `edge:zh-CN-*`：Edge 美式/英式/中文内置目录（**预留**，
-  合成通道待共享核心 `wuglow-tts` 接入，选中时明示未接通并回退系统语音）
-- `deepseek:stella` / `deepseek:tide`：DeepSeek 官方音色（预留同上；贝壳/白浪未开放不入列）
+- `edge:en-US-*` / `edge:en-GB-*` / `edge:zh-CN-*`：Edge 美式/英式/中文内置目录，
+  合成经共享核心 `wuglow-tts` EdgeProvider（2027-01-02 接入；非官方端点，
+  失败明示回退系统语音；英式 Hollie/Oliver，Sonia/Ryan 已下架）
+- `deepseek:stella` / `deepseek:tide`：DeepSeek 官方音色，经核心 DeepSeekProvider
+  合成；仅 api_base 指向 deepseek.com 时取 Credential Manager 的 `api_key`
+  （防其他厂商 Key 误发），无 Key 明示报错（贝壳/白浪未开放不入列）
 - `system:<OneCore Id>`：系统音色枚举，合成已接通
 - `api:<厂商>:<voice>`：**新增 API 保存后自动识别**——已知厂商（DeepSeek/OpenAI）按域名
   给目录，未知厂商探测 OpenAI 兼容 `/audio/voices`，再看 `/models` 语音模型；

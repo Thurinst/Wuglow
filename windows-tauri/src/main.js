@@ -47,7 +47,7 @@ async function speak(text,lang,kind,hintEl){
   stats[kind]++; store.set('stats',stats); renderStats();
   const hint = msg => { if(hintEl) hintEl.textContent = msg; };
   try{
-    const r = await invoke('speech_synthesize',{text,language:BCP[lang]||lang||null,voiceId:settings.voiceId||null,rate:null});
+    const r = await invoke('speech_synthesize',{text,language:BCP[lang]||lang||null,voiceId:settings.voiceId||null,rate:null,apiBase:settings.apiBase||null});
     if(r.audio_base64){
       if(audioEl) audioEl.pause();
       audioEl = new Audio('data:'+(r.mime||'audio/x-wav')+';base64,'+r.audio_base64);
@@ -57,7 +57,7 @@ async function speak(text,lang,kind,hintEl){
       hint('朗读引擎：'+r.provider+'（原生发声）');
     }
   }catch(e){
-    // 预留音色（Edge/DeepSeek/API）未接通或系统朗读失败：明示回退，不静默冒充
+    // 所选音色合成失败（Edge 端点/DeepSeek Key/API 未接通/系统失败）：明示回退，不静默冒充
     hint('所选音色不可用，已回退系统语音：'+e);
     speakWeb(text,lang);
   }
@@ -143,7 +143,7 @@ if(new URLSearchParams(location.search).has('popup')){
     }catch(e){ /* 非 Windows stub：保持默认提示 */ }
   })();
   /* 统一音色列表：Edge 美式/英式 + DeepSeek + 系统(OneCore) + API 自动识别，
-     按 provider 分组；available=false 为预留通道，选中朗读时明示回退。 */
+     按 provider 分组；available=false 为未接通通道（如 API 识别音色），选中朗读时明示回退。 */
   const VOICE_GROUPS=[['edge','Edge（美式/英式）'],['deepseek','DeepSeek'],['api','API 自动识别'],['system','系统（OneCore）']];
   async function loadVoices(){
     let catalog=[];

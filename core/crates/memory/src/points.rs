@@ -4,8 +4,12 @@
 //! - L2 `memory_points`: only key events produce an explainable summary —
 //!   first query / repeat query (≥3) / cross-day requery (weak signal,
 //!   labelled as inference, never a mastery judgement) / favorite /
-//!   correction / review failure. Deterministic id `l2:{term_id}|{type}`
-//!   makes refresh an idempotent upsert; a managed point whose condition
+//!   correction / review failure. Deterministic id
+//!   `l2:` + first 24 hex of SHA256(`{term_id}|{type}`) — byte-identical
+//!   to the Mac shell's `memoryPointID`, so both sides upsert the same
+//!   rows in a shared `memory.db` (pre-2027-01-02 core ids
+//!   `l2:{term_id}|{type}` are rewritten on open, see
+//!   `migrate_legacy_point_ids`). A managed point whose condition
 //!   no longer holds is deleted. Candidate points (`candidate:*`, AI
 //!   assist, pending user confirmation) and the explicit `user_mastered`
 //!   mark are never touched by distillation.
@@ -128,6 +132,7 @@ pub(crate) fn ensure_l2l3_schema(conn: &rusqlite::Connection) -> Result<()> {
                 .map_err(db_err)?;
         }
     }
+    migrate_legacy_point_ids(conn)?;
     Ok(())
 }
 
@@ -136,8 +141,66 @@ pub fn term_id_of(lemma: &str, lang: &str) -> String {
     format!("{lemma}|{lang}")
 }
 
+/// Mac `MemoryService.memoryPointID`: `"l2:" + SHA256(termID|type).prefix(24)`.
 pub fn memory_point_id(term_id: &str, point_type: &str) -> String {
-    format!("l2:{term_id}|{point_type}")
+    let digest = wuglow_types::sha256_hex(format!("{term_id}|{point_type}").as_bytes());
+    format!("l2:{}", &digest[..24])
+}
+
+/// Rewrite pre-alignment core ids (`l2:{term_id}|{type}`, contains `|`)
+/// to the Mac hash form. Rows are recomputed from their own term_id/type
+/// columns; if the hash row already exists (both sides wrote), the legacy
+/// row is dropped — managed points are derived, and candidate/mastered
+/// rows keep their content under the new id. Idempotent: hash ids have
+/// no `|` and are left alone.
+fn migrate_legacy_point_ids(conn: &rusqlite::Connection) -> Result<()> {
+    let legacy: Vec<(String, String, String)> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT memory_id, term_id, type FROM memory_points
+                 WHERE memory_id LIKE 'l2:%|%'",
+            )
+            .map_err(db_err)?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(db_err)?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(db_err)?;
+        rows
+    };
+    for (old_id, term_id, point_type) in legacy {
+        let new_id = memory_point_id(&term_id, &point_type);
+        if new_id == old_id {
+            continue;
+        }
+        let clash: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM memory_points WHERE memory_id=?1)",
+                params![new_id],
+                |r| r.get(0),
+            )
+            .map_err(db_err)?;
+        if clash {
+            conn.execute(
+                "DELETE FROM memory_points WHERE memory_id=?1",
+                params![old_id],
+            )
+            .map_err(db_err)?;
+        } else {
+            conn.execute(
+                "UPDATE memory_points SET memory_id=?1 WHERE memory_id=?2",
+                params![new_id, old_id],
+            )
+            .map_err(db_err)?;
+        }
+    }
+    Ok(())
 }
 
 /// Point types distillation owns; anything else (candidate:*, user_mastered)
@@ -837,6 +900,55 @@ mod tests {
 
     const DAY: i64 = 86_400;
     const T0: i64 = 1_735_689_600; // 2025-01-01T00:00:00Z
+
+    #[test]
+    fn point_id_matches_mac_hash_form() {
+        // Mac: "l2:" + SHA256("brake|en-US|first_seen").prefix(24),
+        // digest verified independently (hashlib) 2027-01-02.
+        assert_eq!(
+            memory_point_id("brake|en-US", "first_seen"),
+            "l2:bddd1f96cf74cfa2e44bf091"
+        );
+    }
+
+    #[test]
+    fn legacy_point_ids_migrated_on_open() {
+        let store = MemoryStore::in_memory().unwrap();
+        store
+            .record_event(&draft(Action::Translate, "brake", "k1", T0))
+            .unwrap();
+        // Simulate a pre-alignment core row + a candidate row.
+        {
+            let conn = store.conn.lock().unwrap();
+            conn.execute(
+                "UPDATE memory_points SET memory_id='l2:brake|en-US|first_seen'",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO memory_points(memory_id,term_id,type,summary,lemma,lang,status)
+                 VALUES('l2:brake|en-US|candidate:ai','brake|en-US','candidate:ai','候选','brake','en-US','pending')",
+                [],
+            )
+            .unwrap();
+            migrate_legacy_point_ids(&conn).unwrap();
+            // Idempotent second run.
+            migrate_legacy_point_ids(&conn).unwrap();
+        }
+        let pts = store.memory_points("brake", None).unwrap();
+        assert_eq!(pts.len(), 1, "candidate stays excluded from active list");
+        assert_eq!(pts[0].memory_id, "l2:bddd1f96cf74cfa2e44bf091");
+        let conn = store.conn.lock().unwrap();
+        let cand: String = conn
+            .query_row(
+                "SELECT memory_id FROM memory_points WHERE type='candidate:ai'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(cand, memory_point_id("brake|en-US", "candidate:ai"));
+        assert!(!cand.contains('|'));
+    }
 
     #[test]
     fn l2_points_distilled_on_record_and_idempotent() {

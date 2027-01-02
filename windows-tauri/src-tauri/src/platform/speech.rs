@@ -2,11 +2,13 @@
 //! 机主 2026-12-31 音色选择定版）。
 //!
 //! 统一音色列表结构（设置页下拉按 provider 分组）：
-//! - `edge:*`     Edge TTS 美式/英式（+中文）内置目录，**预留**：
-//!   合成通道属共享核心 `wuglow-tts`（§6.3 非官方端点对策齐备后
-//!   接入），本壳选中时明确提示未接通并回退系统，不静默冒充。
-//! - `deepseek:*` DeepSeek 官方音色 stella/tide 内置目录，预留同上
-//!   （贝壳/白浪官方 API 未开放，不编造入列）。
+//! - `edge:*`     Edge TTS 美式/英式（+中文）内置目录，合成经共享
+//!   核心 `wuglow-tts` EdgeProvider（§6.3 非官方端点，失败明示
+//!   回退系统，不静默冒充）。
+//! - `deepseek:*` DeepSeek 官方音色 stella/tide，合成经核心
+//!   DeepSeekProvider；Key 只在 api_base 为 deepseek.com 时从
+//!   Credential Manager 取（防把其他厂商 Key 发给 DeepSeek），
+//!   无 Key/厂商不对明确报错（贝壳/白浪官方 API 未开放，不入列）。
 //! - `system:*`   OneCore 枚举音色，合成已接通（返回 WAV 字节）；
 //!   OneCore 不可用时 SAPI 原生发声兜底，结果明示 provider。
 //! - `api:*`      新增 API 时自动识别的音色：保存 API 设置后由
@@ -37,8 +39,10 @@ fn entry(
     }
 }
 
-/// 内置音色目录：Edge 美式/英式/中文 + DeepSeek 官方音色。
-/// 合成通道未接通前 `available=false`（预留结构，见模块头）。
+/// 内置音色目录：Edge 美式/英式/中文 + DeepSeek 官方音色，合成
+/// 通道已接共享核心（见模块头）。英式用现行目录 Hollie/Oliver
+/// （2027-01-01 Mac p3o 实查 Edge voices list：en-GB 仅此两项，
+/// 旧 Sonia/Ryan 已下架）；中文晓晓/云希同 Mac 定版顺序。
 pub fn builtin_catalog() -> Vec<VoiceInfo> {
     vec![
         entry(
@@ -48,7 +52,7 @@ pub fn builtin_catalog() -> Vec<VoiceInfo> {
             "female",
             "edge",
             "builtin",
-            false,
+            true,
         ),
         entry(
             "edge:en-US-GuyNeural",
@@ -57,25 +61,25 @@ pub fn builtin_catalog() -> Vec<VoiceInfo> {
             "male",
             "edge",
             "builtin",
-            false,
+            true,
         ),
         entry(
-            "edge:en-GB-SoniaNeural",
-            "Sonia（英式女声）",
+            "edge:en-GB-HollieNeural",
+            "Hollie（英式女声）",
             "en-GB",
             "female",
             "edge",
             "builtin",
-            false,
+            true,
         ),
         entry(
-            "edge:en-GB-RyanNeural",
-            "Ryan（英式男声）",
+            "edge:en-GB-OliverNeural",
+            "Oliver（英式男声）",
             "en-GB",
             "male",
             "edge",
             "builtin",
-            false,
+            true,
         ),
         entry(
             "edge:zh-CN-XiaoxiaoNeural",
@@ -84,7 +88,16 @@ pub fn builtin_catalog() -> Vec<VoiceInfo> {
             "female",
             "edge",
             "builtin",
-            false,
+            true,
+        ),
+        entry(
+            "edge:zh-CN-YunxiNeural",
+            "云希（中文男声）",
+            "zh-CN",
+            "male",
+            "edge",
+            "builtin",
+            true,
         ),
         entry(
             "deepseek:stella",
@@ -93,7 +106,7 @@ pub fn builtin_catalog() -> Vec<VoiceInfo> {
             "female",
             "deepseek",
             "builtin",
-            false,
+            true,
         ),
         entry(
             "deepseek:tide",
@@ -102,7 +115,7 @@ pub fn builtin_catalog() -> Vec<VoiceInfo> {
             "male",
             "deepseek",
             "builtin",
-            false,
+            true,
         ),
     ]
 }
@@ -276,41 +289,125 @@ pub fn voice_catalog(discovered: Vec<VoiceInfo>) -> PlatformResult<Vec<VoiceInfo
     Ok(merge_catalog(system_voices()?, discovered))
 }
 
-/// 合成朗读。`voice_id` 为结构化 ID（见模块头）；`system:*` 或
-/// 裸 OneCore ID 走 OneCore，失败 SAPI 兜底；`edge:*` /
-/// `deepseek:*` / `api:*` 通道未接通时明确报错，由前端明示回退。
-#[cfg(windows)]
+/// 结构化音色 ID 路由（纯函数）：返回 (provider, 裸 voice_id)。
+/// `api:*` 识别音色尚无合成通道（需厂商 base/Key/模型映射），
+/// 明示未接通，不冒充。
+pub fn route_voice(voice_id: &str) -> Option<(&'static str, &str)> {
+    for prefix in ["edge", "deepseek", "system", "api"] {
+        if let Some(rest) = voice_id.strip_prefix(prefix).and_then(|r| r.strip_prefix(':')) {
+            if !rest.is_empty() {
+                return Some((prefix, rest));
+            }
+        }
+    }
+    None
+}
+
+/// 经共享核心合成 Edge/DeepSeek 音色，返回音频字节（前端播放）。
+/// DeepSeek Key 门控：仅当 `api_base` 指向 deepseek.com 时才从
+/// Credential Manager 取 `api_key`，避免把其他厂商的 Key 发给
+/// DeepSeek；厂商不对/无 Key 明确报错，由前端明示回退系统语音。
+fn synthesize_core(
+    provider: &str,
+    voice: &str,
+    text: &str,
+    language: Option<&str>,
+    rate: Option<f64>,
+    api_base: Option<&str>,
+) -> PlatformResult<SpeechOutcome> {
+    use base64::Engine;
+    use wuglow_tts::{AudioOutput, DeepSeekProvider, EdgeProvider, SpeakRequest, TtsProvider};
+    use wuglow_types::{Lang, ProviderId, SecretString};
+
+    let lang = Lang::new(language.unwrap_or("en-US"));
+    let mut req = SpeakRequest::new(text, lang);
+    req.voice_id = Some(voice.to_string());
+    if let Some(r) = rate {
+        req.rate = r as f32;
+    }
+    let (provider_id, output) = match provider {
+        "edge" => {
+            req.voice_provider = Some(ProviderId::Edge);
+            let out = EdgeProvider.synthesize(&req).map_err(|e| {
+                PlatformError::unavailable(format!(
+                    "Edge 朗读失败（非官方端点可能限流或变更）：{e}"
+                ))
+            })?;
+            ("edge", out)
+        }
+        "deepseek" => {
+            let base_ok = api_base
+                .map(|b| b.to_ascii_lowercase().contains("deepseek.com"))
+                .unwrap_or(false);
+            if !base_ok {
+                return Err(PlatformError::unavailable(
+                    "DeepSeek 音色需先在翻译服务里填 DeepSeek API 地址与 Key（当前 API 地址不是 DeepSeek，未取用已存 Key）",
+                ));
+            }
+            let key = super::secrets::get("api_key")?.filter(|k| !k.trim().is_empty());
+            let Some(key) = key else {
+                return Err(PlatformError::unavailable(
+                    "DeepSeek 音色未配置 API Key，请在翻译服务里保存 Key",
+                ));
+            };
+            req.voice_provider = Some(ProviderId::Deepseek);
+            let out = DeepSeekProvider::new(Some(SecretString::new(key)))
+                .synthesize(&req)
+                .map_err(|e| PlatformError::unavailable(format!("DeepSeek 朗读失败：{e}")))?;
+            ("deepseek", out)
+        }
+        _ => unreachable!("route_voice only yields edge/deepseek here"),
+    };
+    match output {
+        AudioOutput::Bytes { mime, bytes, voice_id } => Ok(SpeechOutcome {
+            provider: provider_id.to_string(),
+            voice_name: Some(voice_id.clone()),
+            voice_id: Some(format!("{provider_id}:{voice_id}")),
+            mime: Some(mime),
+            audio_base64: Some(base64::engine::general_purpose::STANDARD.encode(bytes)),
+            spoken_natively: false,
+        }),
+        AudioOutput::NativeUtterance { .. } => Err(PlatformError::unavailable(
+            "核心 TTS 返回原生发声指令，本壳无对应播放器",
+        )),
+    }
+}
+
+/// 合成朗读。`voice_id` 为结构化 ID（见模块头）：`edge:*` /
+/// `deepseek:*` 经共享核心合成（跨平台）；`system:*` 或裸 OneCore
+/// ID 走 OneCore，失败 SAPI 兜底；`api:*` 明示未接通，前端回退。
 pub fn synthesize(
     text: &str,
     language: Option<&str>,
     voice_id: Option<&str>,
     rate: Option<f64>,
+    api_base: Option<&str>,
 ) -> PlatformResult<SpeechOutcome> {
     if text.trim().is_empty() {
         return Err(PlatformError::invalid("朗读文本为空"));
     }
     if let Some(id) = voice_id {
-        for prefix in ["edge:", "deepseek:", "api:"] {
-            if id.starts_with(prefix) {
+        match route_voice(id) {
+            Some((provider @ ("edge" | "deepseek"), voice)) => {
+                return synthesize_core(provider, voice, text, language, rate, api_base);
+            }
+            Some(("api", _)) => {
                 return Err(PlatformError::unavailable(format!(
-                    "音色 {id} 的合成通道尚未接通（预留结构，待共享核心 TTS 接入）"
+                    "音色 {id} 为 API 识别音色，合成通道尚未接通（需厂商地址/Key/模型映射）"
                 )));
             }
+            _ => {}
         }
     }
-    imp::synthesize(text, language, voice_id, rate)
-}
-#[cfg(not(windows))]
-pub fn synthesize(
-    text: &str,
-    _language: Option<&str>,
-    _voice_id: Option<&str>,
-    _rate: Option<f64>,
-) -> PlatformResult<SpeechOutcome> {
-    if text.trim().is_empty() {
-        return Err(PlatformError::invalid("朗读文本为空"));
+    #[cfg(windows)]
+    {
+        imp::synthesize(text, language, voice_id, rate)
     }
-    Err(PlatformError::unsupported("OneCore 朗读"))
+    #[cfg(not(windows))]
+    {
+        let _ = (language, voice_id, rate);
+        Err(PlatformError::unsupported("OneCore 朗读"))
+    }
 }
 
 #[cfg(windows)]
@@ -494,10 +591,44 @@ mod tests {
     fn builtin_catalog_has_edge_us_uk_and_deepseek() {
         let cat = builtin_catalog();
         assert!(cat.iter().any(|v| v.id == "edge:en-US-AriaNeural"));
-        assert!(cat.iter().any(|v| v.id == "edge:en-GB-SoniaNeural"));
+        // 英式现行目录 Hollie/Oliver（Sonia/Ryan 已下架，Mac p3o 实查）。
+        assert!(cat.iter().any(|v| v.id == "edge:en-GB-HollieNeural"));
+        assert!(cat.iter().any(|v| v.id == "edge:en-GB-OliverNeural"));
+        assert!(!cat.iter().any(|v| v.id.contains("Sonia") || v.id.contains("Ryan")));
+        assert!(cat.iter().any(|v| v.id == "edge:zh-CN-YunxiNeural"));
         assert!(cat.iter().any(|v| v.id == "deepseek:stella"));
         assert!(cat.iter().any(|v| v.id == "deepseek:tide"));
-        assert!(cat.iter().all(|v| !v.available));
+        // 合成通道已接共享核心，内置音色不再是预留。
+        assert!(cat.iter().all(|v| v.available));
+    }
+
+    #[test]
+    fn route_voice_parsing() {
+        assert_eq!(
+            route_voice("edge:en-GB-HollieNeural"),
+            Some(("edge", "en-GB-HollieNeural"))
+        );
+        assert_eq!(route_voice("deepseek:stella"), Some(("deepseek", "stella")));
+        assert_eq!(route_voice("api:acme:v1"), Some(("api", "acme:v1")));
+        assert_eq!(route_voice("edge:"), None);
+        assert_eq!(route_voice("bare-onecore-id"), None);
+    }
+
+    #[test]
+    fn deepseek_voice_gated_on_api_base_no_key_leak() {
+        // api_base 不是 DeepSeek：明确报错且不取已存 Key（无网络调用）。
+        let err = synthesize(
+            "hello",
+            Some("en-US"),
+            Some("deepseek:stella"),
+            None,
+            Some("https://api.openai.com/v1"),
+        )
+        .unwrap_err();
+        assert!(err.message.contains("未取用已存 Key"), "{}", err.message);
+        // api:* 识别音色明示未接通。
+        let err = synthesize("hello", None, Some("api:acme:v1"), None, None).unwrap_err();
+        assert!(err.message.contains("尚未接通"), "{}", err.message);
     }
 
     #[test]

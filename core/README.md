@@ -31,9 +31,11 @@ Edge 走其 voices/list 端点。发现失败在 `VoiceCatalog.failures` 明示�
   壳在自己的线程/`spawn_blocking` 调用；`CancellationToken` 已备。
 - `wuglow-privacy` / `wuglow-core` 门面 crate 未建：隐私判定暂在
   settings（名单）+ native-host（采集拦截）；门面待 Windows 壳接入时组装。
-- MD 导出、备份未做。L2/L3 已做（镜像 Mac p3n 语义；跨天按 UTC 日，
-  Mac 按本地日，边界可差一天；L2 确定性 ID 为 `l2:{lemma}|{lang}|{type}`，
-  与 Mac 的哈希 ID 不同，接管同一 `memory.db` 前需对齐）。
+- 备份未做（待与 BACKUP_FORMAT_SPEC 对齐）。MD 导出已做
+  （2027-01-02，`markdown.rs` 镜像 Mac 三文件，日期 UTC）。
+  L2/L3 已做（镜像 Mac p3n 语义；跨天按 UTC 日，Mac 按本地日，
+  边界可差一天；L2 确定性 ID 已与 Mac 对齐为
+  `l2:`+SHA256(term_id|type) 前 24 位，旧格式开库自动迁移）。
 - native-host 的 `sync.state` 仍返回 `unsupported` 明示（云同步生产
   保留未接），未假装实现；`hello.logged_in_user` 为 null。TTS 音频回
   扩展播放（host 无播放器），与 §5.2「桌面播放」草图有别，待桌面壳

@@ -425,14 +425,16 @@ async fn discover_api_voices(
     .await
 }
 
-/// 朗读：system:* 走 OneCore（WAV 字节前端播放），失败 SAPI 兜底；
-/// edge:/deepseek:/api: 预留通道未接通时明确报错，前端明示回退。
+/// 朗读：edge:/deepseek: 经共享核心合成（DeepSeek 仅当 api_base
+/// 指向 deepseek.com 时取已存 Key）；system:* 走 OneCore（WAV 字节
+/// 前端播放），失败 SAPI 兜底；api: 未接通明确报错，前端明示回退。
 #[tauri::command]
 async fn speech_synthesize(
     text: String,
     language: Option<String>,
     voice_id: Option<String>,
     rate: Option<f64>,
+    api_base: Option<String>,
 ) -> Result<SpeechOutcome, String> {
     blocking(move || {
         perr(platform::speech::synthesize(
@@ -440,6 +442,7 @@ async fn speech_synthesize(
             language.as_deref(),
             voice_id.as_deref(),
             rate,
+            api_base.as_deref(),
         ))
     })
     .await

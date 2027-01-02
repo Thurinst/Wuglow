@@ -20,6 +20,9 @@ ureq = { version = "2", features = ["json", "tls"] }
 base64 = "0.22"
 # 截图帧 PNG 编码（跨平台纯 Rust，platform::capture 使用）
 png = "0.17"
+# 共享 Rust 核心（§2/§6）：Edge/DeepSeek TTS 合成通道
+wuglow-types = { path = "../../core/crates/types" }
+wuglow-tts = { path = "../../core/crates/tts" }
 
 # Windows 平台层（platform/ 模块，cfg(windows) 隔离；非 Windows 走 stub）
 [target.'cfg(windows)'.dependencies]

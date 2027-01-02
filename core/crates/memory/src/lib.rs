@@ -15,7 +15,9 @@
 //!   [`points`], mirroring the Mac p3n semantics (key events only, weak
 //!   signals labelled, deterministic ids, snapshot expiry).
 
+pub mod markdown;
 pub mod points;
+pub use markdown::MarkdownFiles;
 pub use points::{memory_point_id, term_id_of, MemoryPoint, ProfileSnapshot};
 
 use rusqlite::{params, Connection, OptionalExtension};
